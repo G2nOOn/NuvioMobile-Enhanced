@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
 import coil3.compose.AsyncImage
+import com.nuvio.app.features.details.DetailsHeroPlaceholder
 import com.nuvio.app.core.ui.focusedAlignment
 import com.nuvio.app.core.ui.rememberBackdropFocusState
 import com.nuvio.app.core.ui.revealAlpha
@@ -134,6 +135,16 @@ fun DetailHero(
                 ) {
                     val imageUrl = meta.background ?: meta.poster
                     if (imageUrl != null) {
+                        // Fork: poster underneath until the backdrop fades in (no black hero).
+                        DetailsHeroPlaceholder(
+                            type = meta.type,
+                            id = meta.id,
+                            fallbackPoster = meta.poster,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .height(heroHeight),
+                        )
                         val backdropFocus = rememberBackdropFocusState(imageUrl)
                         AsyncImage(
                             model = imageUrl,

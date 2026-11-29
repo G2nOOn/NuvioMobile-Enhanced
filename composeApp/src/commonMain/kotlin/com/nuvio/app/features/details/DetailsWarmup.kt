@@ -5,18 +5,29 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import coil3.PlatformContext
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
+import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Size
 import com.nuvio.app.navigation.DetailRoute
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -31,6 +42,12 @@ import kotlin.time.TimeSource
 internal object DetailsWarmup {
     private const val MaxPlaceholders = 8
     private val PressWindow = 3.seconds
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var backdropJob: Job? = null
+
+    /** Set by poster cards so the backdrop can be prefetched outside composition. */
+    internal var imageContext: PlatformContext? = null
 
     private var tappedPosterUrl: String? = null
     private var tappedAt: TimeMark? = null
@@ -52,6 +69,32 @@ internal object DetailsWarmup {
             while (placeholders.size > MaxPlaceholders) placeholders.remove(placeholders.keys.first())
         }
         runCatching { MetaDetailsRepository.load(route.type, route.id) }
+        prefetchBackdrop(route.type, route.id)
+    }
+
+    /**
+     * Download the hero backdrop as soon as the title's details are known, instead of when the
+     * page first draws, so the big image is already on the phone when the page appears.
+     */
+    private fun prefetchBackdrop(type: String, id: String) {
+        val context = imageContext ?: return
+        backdropJob?.cancel()
+        backdropJob = scope.launch {
+            val meta = withTimeoutOrNull(8.seconds) {
+                MetaDetailsRepository.uiState.first { it.meta?.id == id && it.meta?.type == type }.meta
+            } ?: return@launch
+            val url = (meta.background ?: meta.poster)?.takeIf { it.isNotBlank() } ?: return@launch
+            runCatching {
+                SingletonImageLoader.get(context).enqueue(
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        // Only warm the disk cache; the hero decodes it at its own size.
+                        .size(Size(96, 54))
+                        .memoryCachePolicy(CachePolicy.DISABLED)
+                        .build(),
+                )
+            }
+        }
     }
 
     fun placeholderPoster(type: String, id: String): String? = placeholders[key(type, id)]
@@ -92,4 +135,30 @@ internal fun DetailsLoadingPlaceholder(type: String, id: String) {
                 ),
         )
     }
+}
+
+/**
+ * Fork: drawn under the hero backdrop so the top of the page shows the tapped poster (or the
+ * title's poster) while the big backdrop image is still loading, instead of black.
+ */
+@Composable
+internal fun DetailsHeroPlaceholder(type: String, id: String, fallbackPoster: String?, modifier: Modifier = Modifier) {
+    val url = remember(type, id, fallbackPoster) {
+        DetailsWarmup.placeholderPoster(type, id) ?: fallbackPoster?.takeIf { it.isNotBlank() }
+    } ?: return
+    val context = LocalPlatformContext.current
+    val request = remember(url, context) {
+        ImageRequest.Builder(context)
+            .data(url)
+            .size(Size(240, 360))
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            .build()
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = modifier.graphicsLayer { alpha = 0.85f },
+    )
 }

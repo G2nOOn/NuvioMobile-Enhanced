@@ -83,6 +83,8 @@ internal fun Modifier.posterCardClickable(
     val graphicsContext = LocalGraphicsContext.current
     val source = remember(graphicsContext, zoomImageUrl) { PosterLiftSource(graphicsContext) }
     val onPosterClickAnchor = LocalPosterClickAnchor.current
+    // Fork: lets DetailsWarmup prefetch the details backdrop outside composition.
+    DetailsWarmup.imageContext = coil3.compose.LocalPlatformContext.current
     // Fork: the press state is read while drawing (below), so set it up first.
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()

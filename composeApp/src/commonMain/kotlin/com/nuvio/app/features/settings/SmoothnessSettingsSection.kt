@@ -37,6 +37,24 @@ internal fun LazyListScope.smoothnessSettingsContent(isTablet: Boolean) {
                     isTablet = isTablet,
                     onCheckedChange = SmoothnessMode::updateAutomatic,
                 )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = "Load Home ahead",
+                    description = "Prepares the rows below the screen, posters included, before you scroll " +
+                        "to them. Uses a little extra data. Paused in Low Power Mode.",
+                    checked = SmoothnessMode.loadAhead,
+                    isTablet = isTablet,
+                    onCheckedChange = SmoothnessMode::updateLoadAhead,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = "Only on Wi-Fi",
+                    description = "Load Home ahead only when you're on Wi-Fi, never on mobile data.",
+                    checked = SmoothnessMode.loadAheadWifiOnly,
+                    enabled = SmoothnessMode.loadAhead,
+                    isTablet = isTablet,
+                    onCheckedChange = SmoothnessMode::updateLoadAheadWifiOnly,
+                )
             }
         }
     }

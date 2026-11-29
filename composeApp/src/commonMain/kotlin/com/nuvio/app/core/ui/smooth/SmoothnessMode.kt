@@ -14,11 +14,21 @@ import androidx.compose.runtime.setValue
 object SmoothnessMode {
     private const val UserEnabledKey = "fork_smoothness_mode_enabled"
     private const val AutomaticKey = "fork_smoothness_mode_automatic"
+    private const val LoadAheadKey = "fork_home_load_ahead"
+    private const val LoadAheadWifiOnlyKey = "fork_home_load_ahead_wifi_only"
 
     var userEnabled: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(UserEnabledKey) ?: false)
         private set
 
     var automatic: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(AutomaticKey) ?: true)
+        private set
+
+    /** Home prepares the rows just below the screen (posters included) before you scroll. */
+    var loadAhead: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(LoadAheadKey) ?: true)
+        private set
+
+    /** Only load Home ahead on Wi-Fi. */
+    var loadAheadWifiOnly: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(LoadAheadWifiOnlyKey) ?: false)
         private set
 
     /** Why the device currently asks for less work, or null when it doesn't. */
@@ -35,6 +45,16 @@ object SmoothnessMode {
     fun updateUserEnabled(enabled: Boolean) {
         userEnabled = enabled
         SmoothnessPlatform.saveBoolean(UserEnabledKey, enabled)
+    }
+
+    fun updateLoadAhead(enabled: Boolean) {
+        loadAhead = enabled
+        SmoothnessPlatform.saveBoolean(LoadAheadKey, enabled)
+    }
+
+    fun updateLoadAheadWifiOnly(enabled: Boolean) {
+        loadAheadWifiOnly = enabled
+        SmoothnessPlatform.saveBoolean(LoadAheadWifiOnlyKey, enabled)
     }
 
     fun updateAutomatic(enabled: Boolean) {

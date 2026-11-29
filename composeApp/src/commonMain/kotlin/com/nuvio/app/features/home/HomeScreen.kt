@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import com.nuvio.app.core.ui.smooth.SmoothnessMode
+import com.nuvio.app.features.downloads.DownloadNetworkGuard
 import com.nuvio.app.core.ui.smooth.SmoothnessReason
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -160,6 +161,7 @@ fun HomeScreen(
         HomeCatalogSettingsRepository.uiState
     }.collectAsStateWithLifecycle()
     val homeListState = rememberLazyListState()
+    val homeOnWifi by DownloadNetworkGuard.transportState.collectAsStateWithLifecycle() // Fork
     val continueWatchingListState = rememberLazyListState()
     val upcomingListState = rememberLazyListState()
     ScreenActivityEffect(homeListState, continueWatchingListState, upcomingListState) { active ->
@@ -1028,8 +1030,12 @@ fun HomeScreen(
                 listState = homeListState,
                 autoHidesNativeTabBar = true,
                 // Fork: build the rows just below the screen ahead of time (posters included),
-                // except in Low Power Mode.
-                cacheWindow = HomeRowsCacheWindow.takeIf { SmoothnessMode.deviceReason != SmoothnessReason.LowPower },
+                // per Settings > Layout > Performance, and never in Low Power Mode.
+                cacheWindow = HomeRowsCacheWindow.takeIf {
+                    SmoothnessMode.loadAhead &&
+                        SmoothnessMode.deviceReason != SmoothnessReason.LowPower &&
+                        (!SmoothnessMode.loadAheadWifiOnly || homeOnWifi)
+                },
             ) {
                 if (showHeroSlot) {
                     item(key = "home_hero", contentType = "hero") {

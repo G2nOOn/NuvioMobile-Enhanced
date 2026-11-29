@@ -231,6 +231,13 @@ fun MetaDetailsScreen(
     }
     val uiState by MetaDetailsRepository.uiState.collectAsStateWithLifecycle()
     val displayedMeta = uiState.meta?.takeIf { it.type == type && it.id == id }
+    // Fork debug: open timings (Settings > Advanced > Debug Logs, category OpenTiming).
+    LaunchedEffect(type, id) {
+        OpenTiming.log("details page first drawn: details=${if (displayedMeta != null) "ready" else "missing"} loading=${uiState.isLoading}")
+    }
+    LaunchedEffect(type, id, displayedMeta != null) {
+        if (displayedMeta != null) OpenTiming.log("details page has details")
+    }
         ?: MetaDetailsRepository.peek(type, id)
     val metaScreenSettingsUiState by remember {
         MetaScreenSettingsRepository.ensureLoaded()

@@ -52,6 +52,12 @@ fun App(
     nativeProfileSwitcherController: NativeProfileSwitcherController? = null,
     appGateController: AppGateController? = null,
 ) {
+    // Fork debug: when a new page (e.g. a title) is pushed, its own App() starts here.
+    if (initialRoute is com.nuvio.app.navigation.DetailRoute) {
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            com.nuvio.app.features.details.OpenTiming.log("new page started (App)")
+        }
+    }
     AppEnvironment {
         AppGate(
             initialTab = initialTab,

@@ -165,6 +165,7 @@ fun DetailHero(
                             ),
                             contentScale = ContentScale.Crop,
                             onSuccess = { state ->
+                                com.nuvio.app.features.details.OpenTiming.log("backdrop drawn from ${state.result.dataSource}")
                                 backdropFocus.onImageLoaded(state.result.image)
                                 onBackdropLoaded(
                                     state.painter,

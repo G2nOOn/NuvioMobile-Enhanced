@@ -19,6 +19,7 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import coil3.size.Precision
 import coil3.size.Size
+import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.navigation.DetailRoute
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +40,26 @@ import kotlin.time.TimeSource
  * - The poster that was tapped is remembered, so while the details load the page shows that
  *   poster (already in the image cache) behind the loading indicator instead of a black screen.
  */
+/**
+ * Fork debug: timings for opening a title, written to Settings > Advanced > Debug Logs
+ * (category "OpenTiming"). Times are milliseconds since the poster tap.
+ */
+internal object OpenTiming {
+    private var start: TimeMark? = null
+    private var title: String = ""
+
+    fun begin(label: String) {
+        start = TimeSource.Monotonic.markNow()
+        title = label
+        InAppLogger.info("OpenTiming", "---- tap $label")
+    }
+
+    fun log(event: String) {
+        val ms = start?.elapsedNow()?.inWholeMilliseconds
+        InAppLogger.info("OpenTiming", if (ms != null) "+${ms}ms $event" else "(no tap) $event")
+    }
+}
+
 internal object DetailsWarmup {
     private const val MaxPlaceholders = 8
     private val PressWindow = 3.seconds
@@ -56,6 +77,7 @@ internal object DetailsWarmup {
     fun onPosterTapped(imageUrl: String?) {
         tappedPosterUrl = imageUrl?.takeIf { it.isNotBlank() }
         tappedAt = TimeSource.Monotonic.markNow()
+        OpenTiming.begin("poster=${if (tappedPosterUrl != null) "yes" else "none"}")
     }
 
     fun onNavigate(route: DetailRoute) {
@@ -68,7 +90,10 @@ internal object DetailsWarmup {
             placeholders[key] = url
             while (placeholders.size > MaxPlaceholders) placeholders.remove(placeholders.keys.first())
         }
+        val cached = MetaDetailsRepository.peek(route.type, route.id) != null
+        OpenTiming.log("navigate ${route.type}:${route.id} placeholder=${if (url != null) "saved" else "MISSING"} detailsCached=$cached")
         runCatching { MetaDetailsRepository.load(route.type, route.id) }
+        OpenTiming.log("details load started, loading=${MetaDetailsRepository.uiState.value.isLoading}")
         prefetchBackdrop(route.type, route.id)
     }
 
@@ -77,12 +102,13 @@ internal object DetailsWarmup {
      * page first draws, so the big image is already on the phone when the page appears.
      */
     private fun prefetchBackdrop(type: String, id: String) {
-        val context = imageContext ?: return
+        val context = imageContext ?: run { OpenTiming.log("backdrop prefetch skipped: no image context"); return }
         backdropJob?.cancel()
         backdropJob = scope.launch {
             val meta = withTimeoutOrNull(8.seconds) {
                 MetaDetailsRepository.uiState.first { it.meta?.id == id && it.meta?.type == type }.meta
-            } ?: return@launch
+            } ?: run { OpenTiming.log("backdrop prefetch: details never arrived"); return@launch }
+            OpenTiming.log("details arrived (repository)")
             val url = (meta.background ?: meta.poster)?.takeIf { it.isNotBlank() } ?: return@launch
             runCatching {
                 SingletonImageLoader.get(context).enqueue(
@@ -91,6 +117,10 @@ internal object DetailsWarmup {
                         // Only warm the disk cache; the hero decodes it at its own size.
                         .size(Size(96, 54))
                         .memoryCachePolicy(CachePolicy.DISABLED)
+                        .listener(
+                            onSuccess = { _, result -> OpenTiming.log("backdrop prefetch done from ${result.dataSource}") },
+                            onError = { _, _ -> OpenTiming.log("backdrop prefetch FAILED") },
+                        )
                         .build(),
                 )
             }
@@ -105,7 +135,11 @@ internal object DetailsWarmup {
 /** Fork: the tapped poster, softly scaled up and darkened, shown while details load. */
 @Composable
 internal fun DetailsLoadingPlaceholder(type: String, id: String) {
-    val url = remember(type, id) { DetailsWarmup.placeholderPoster(type, id) } ?: return
+    val url = remember(type, id) {
+        DetailsWarmup.placeholderPoster(type, id).also {
+            OpenTiming.log("loading screen shown, poster ${if (it != null) "found" else "NOT FOUND"}")
+        }
+    } ?: return
     val context = LocalPlatformContext.current
     val request = remember(url, context) {
         ImageRequest.Builder(context)
@@ -122,6 +156,8 @@ internal fun DetailsLoadingPlaceholder(type: String, id: String) {
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
+            onSuccess = { OpenTiming.log("loading-screen poster drawn from ${it.result.dataSource}") },
+            onError = { OpenTiming.log("loading-screen poster FAILED to load") },
         )
         Box(
             modifier = Modifier
@@ -160,5 +196,7 @@ internal fun DetailsHeroPlaceholder(type: String, id: String, fallbackPoster: St
         contentDescription = null,
         contentScale = ContentScale.Crop,
         modifier = modifier.graphicsLayer { alpha = 0.85f },
+        onSuccess = { OpenTiming.log("hero poster drawn from ${it.result.dataSource}") },
+        onError = { OpenTiming.log("hero poster FAILED to load") },
     )
 }

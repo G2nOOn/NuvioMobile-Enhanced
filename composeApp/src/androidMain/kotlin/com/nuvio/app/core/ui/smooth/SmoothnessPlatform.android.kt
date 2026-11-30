@@ -11,6 +11,14 @@ internal actual object SmoothnessPlatform {
         values[key] = value
     }
 
+    private val strings = mutableMapOf<String, String>()
+
+    actual fun loadString(key: String): String? = strings[key]
+
+    actual fun saveString(key: String, value: String) {
+        strings[key] = value
+    }
+
     actual fun startObserving(onChange: (SmoothnessReason?) -> Unit) {
         onChange(null)
     }

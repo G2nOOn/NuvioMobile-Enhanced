@@ -39,21 +39,48 @@ internal fun LazyListScope.smoothnessSettingsContent(isTablet: Boolean) {
                 )
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsSwitchRow(
+                    title = "Open titles faster",
+                    description = "Remembers each title's IMDb number so it opens without waiting for TMDB, " +
+                        "and looks up the titles on screen before you tap them.",
+                    checked = SmoothnessMode.fastOpen,
+                    isTablet = isTablet,
+                    onCheckedChange = SmoothnessMode::updateFastOpen,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = "Backdrop while loading",
+                    description = "While a title's details load, shows its backdrop exactly where the page " +
+                        "puts it, in the page's colours. Off: a plain screen with the spinner.",
+                    checked = SmoothnessMode.loadingBackdrop,
+                    isTablet = isTablet,
+                    onCheckedChange = SmoothnessMode::updateLoadingBackdrop,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
                     title = "Load Home ahead",
                     description = "Prepares the rows below the screen, posters included, before you scroll " +
-                        "to them. Uses a little extra data. Paused in Low Power Mode.",
+                        "to them. Paused in Low Power Mode.",
                     checked = SmoothnessMode.loadAhead,
                     isTablet = isTablet,
                     onCheckedChange = SmoothnessMode::updateLoadAhead,
                 )
                 SettingsGroupDivider(isTablet = isTablet)
                 SettingsSwitchRow(
-                    title = "Only on Wi-Fi",
-                    description = "Load Home ahead only when you're on Wi-Fi, never on mobile data.",
-                    checked = SmoothnessMode.loadAheadWifiOnly,
-                    enabled = SmoothnessMode.loadAhead,
+                    title = "On mobile data, only essentials",
+                    description = "On mobile data, only loads what you're looking at: Home rows and title " +
+                        "lookups aren't prepared ahead. On Wi-Fi everything runs.",
+                    checked = SmoothnessMode.mobileEssentialsOnly,
                     isTablet = isTablet,
-                    onCheckedChange = SmoothnessMode::updateLoadAheadWifiOnly,
+                    onCheckedChange = SmoothnessMode::updateMobileEssentialsOnly,
+                )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = "Timing logs",
+                    description = "Writes timing lines to Debug Logs (OpenTiming, SettingsTiming) for " +
+                        "checking fixes. Turn off when you're not testing.",
+                    checked = SmoothnessMode.debugLogs,
+                    isTablet = isTablet,
+                    onCheckedChange = SmoothnessMode::updateDebugLogs,
                 )
             }
         }

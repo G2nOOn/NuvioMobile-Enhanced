@@ -23,6 +23,13 @@ internal actual object SmoothnessPlatform {
         NSUserDefaults.standardUserDefaults.setBool(value, forKey = key)
     }
 
+    actual fun loadString(key: String): String? =
+        NSUserDefaults.standardUserDefaults.stringForKey(key)
+
+    actual fun saveString(key: String, value: String) {
+        NSUserDefaults.standardUserDefaults.setObject(value, forKey = key)
+    }
+
     actual fun startObserving(onChange: (SmoothnessReason?) -> Unit) {
         onChange(currentReason())
         if (observing) return

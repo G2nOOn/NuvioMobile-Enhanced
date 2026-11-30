@@ -136,9 +136,7 @@ internal fun Modifier.posterCardClickable(
                             PosterZoomAnchor(bounds, zoomImageUrl, zoomCornerRadius).also { it.source = source },
                         )
                     }
-                    OpenTiming.log("tap: calling the screen's open action")
                     onClick()
-                    OpenTiming.log("tap: open action returned")
                 }
             },
             onLongClick = onLongClick?.let { longClick ->

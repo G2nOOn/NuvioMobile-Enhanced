@@ -25,6 +25,7 @@ fun HomePosterCard(
     val isLandscapeMode = useLandscapeBackdropMode || posterCardStyle.catalogLandscapeModeEnabled
     val effectiveLandscapePoster = if (posterCardStyle.alwaysShowLandscapeClearlogo) null else item.landscapePoster
     val images = item.homePosterImages(posterCardStyle, useLandscapeBackdropMode)
+    com.nuvio.app.features.details.DetailsIdWarmupEffect(item) // Fork: IMDb id ahead of the tap (Wi-Fi)
 
     NuvioPosterCard(
         title = item.name,

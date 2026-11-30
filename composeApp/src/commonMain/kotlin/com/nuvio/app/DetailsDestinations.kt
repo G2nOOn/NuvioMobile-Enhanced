@@ -49,7 +49,12 @@ internal fun rememberOpenMeta(navController: NuvioNavigator): (MetaPreview) -> U
     val scope = rememberCoroutineScope()
     return { preview ->
         com.nuvio.app.features.details.DetailsWarmup.onPreviewOpening(preview) // Fork: start the backdrop before the id lookup
-        scope.launch {
+        // Fork: open at once when the IMDb id is already saved on the phone ("Open titles faster").
+        val savedId = com.nuvio.app.features.details.DetailsWarmup.savedImdbId(preview.type, preview.id)
+        if (savedId != null) {
+            com.nuvio.app.features.details.OpenTiming.log("IMDb id saved on the phone, no TMDB wait")
+            navController.openPreview(preview.copy(id = savedId))
+        } else scope.launch {
             val resolvedId = if (preview.id.startsWith("tmdb:")) {
                 val tmdbId = preview.id.removePrefix("tmdb:").toIntOrNull()
                 val resolved = tmdbId?.let {
@@ -62,6 +67,7 @@ internal fun rememberOpenMeta(navController: NuvioNavigator): (MetaPreview) -> U
             } else {
                 preview.id
             }
+            com.nuvio.app.features.details.DetailsWarmup.rememberImdbId(preview.type, preview.id, resolvedId) // Fork
             navController.openPreview(preview.copy(id = resolvedId))
         }
     }

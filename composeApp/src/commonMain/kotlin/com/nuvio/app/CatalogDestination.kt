@@ -38,7 +38,7 @@ internal object CatalogLaunchStore {
 }
 
 internal fun NuvioNavigator.openPreview(meta: MetaPreview) {
-    com.nuvio.app.features.details.OpenTiming.log("openPreview ${meta.type}:${meta.id}")
+    com.nuvio.app.features.details.OpenTiming.log("IMDb id ready: ${meta.type}:${meta.id}")
     com.nuvio.app.features.details.DetailsWarmup.onPreviewOpening(meta) // Fork: backdrop for the loading screen
     val collection = ServerCatalog.collectionTarget(meta)
     if (collection == null) {

@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.core.ui.smooth.SmoothnessMode
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -14,13 +15,11 @@ import kotlin.time.TimeSource
  * Fork debug: why the Settings page lags, written to Settings > Advanced > Debug Logs
  * (category "SettingsTiming"). Times are milliseconds since that Settings screen was created.
  *
- * It logs:
- * - when the first layout and the first frame were done (reading all the settings groups
- *   happens before that)
+ * Only while Settings > Layout > Performance > Timing logs is on. It logs:
+ * - when the first frame was drawn (reading all the settings groups happens before that)
  * - each time one of the settings groups the Settings screen watches changes, with its name
  *   (the whole Settings screen is redrawn for that)
- * - once a second while frames are slow or the screen was redrawn: frames drawn, slow frames
- *   (over 25 ms), the slowest one, and how many times the whole screen was redrawn
+ * - visible hitches: a frame over 50 ms, at most one line a second, with the redraw count
  *
  * Measure-only: the groups are read through snapshotFlow, outside the screen's own drawing,
  * so watching them does not cause extra redraws.
@@ -31,11 +30,11 @@ internal class SettingsTimingProbe(label: String) {
     internal var groupChanges = 0
 
     init {
-        log("---- Settings screen created (starts on $label)")
+        log("---- Settings opened (on $label)")
     }
 
     fun log(message: String) {
-        InAppLogger.info(TAG, message)
+        if (SmoothnessMode.debugLogs) InAppLogger.info(TAG, message)
     }
 
     fun logTimed(message: String) {
@@ -44,7 +43,7 @@ internal class SettingsTimingProbe(label: String) {
 
     companion object {
         const val TAG = "SettingsTiming"
-        const val SlowFrameMs = 25L
+        const val SlowFrameMs = 50L
     }
 }
 
@@ -65,12 +64,10 @@ internal fun SettingsTimingProbe.Watch(
     val probe = this
     val readers = remember { watched }
 
-    SideEffect {
-        probe.compositions++
-        if (probe.compositions == 1) probe.logTimed("$page: first layout done (${readers.size} settings groups read)")
-    }
+    SideEffect { probe.compositions++ }
 
     LaunchedEffect(Unit) {
+        if (!SmoothnessMode.debugLogs) return@LaunchedEffect
         var last: List<Any?>? = null
         snapshotFlow { readers.map { it.second() } }.collect { values ->
             val previous = last
@@ -82,14 +79,14 @@ internal fun SettingsTimingProbe.Watch(
                 .map { index -> readers[index].first }
             if (changed.isNotEmpty()) {
                 probe.groupChanges++
-                probe.logTimed("$page: settings changed, so the whole Settings screen redraws: ${changed.joinToString()}")
+                probe.logTimed("$page: whole screen redrawn because these changed: ${changed.joinToString()}")
             }
         }
     }
 
     // The Debug Logs page itself is skipped: its list redraws for every new log line.
-    LaunchedEffect(page, active) {
-        if (!active || page == SettingsPage.DebugLogs.name) return@LaunchedEffect
+    LaunchedEffect(page, active, SmoothnessMode.debugLogs) {
+        if (!SmoothnessMode.debugLogs || !active || page == SettingsPage.DebugLogs.name) return@LaunchedEffect
         val first = withFrameNanos { it }
         probe.logTimed("$page: first frame drawn")
         var windowStart = first
@@ -109,10 +106,11 @@ internal fun SettingsTimingProbe.Watch(
             if (now - windowStart >= 1_000_000_000L) {
                 val redraws = probe.compositions - compositionsAtStart
                 val changes = probe.groupChanges - changesAtStart
-                if (slow > 0 || redraws > 0) {
+                // Over 5 s means the app was in the background, not a hitch.
+                if (slow > 0 && worst < 5_000) {
                     probe.logTimed(
-                        "$page: last second: $frames frames, $slow slow (over ${SettingsTimingProbe.SlowFrameMs} ms), " +
-                            "slowest $worst ms, whole screen redrawn $redraws times, settings changes $changes",
+                        "$page: hitch $worst ms ($slow frames over ${SettingsTimingProbe.SlowFrameMs} ms in the last " +
+                            "second, $frames frames drawn, whole screen redrawn $redraws times, settings changes $changes)",
                     )
                 }
                 windowStart = now

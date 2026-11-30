@@ -1034,7 +1034,7 @@ fun HomeScreen(
                 cacheWindow = HomeRowsCacheWindow.takeIf {
                     SmoothnessMode.loadAhead &&
                         SmoothnessMode.deviceReason != SmoothnessReason.LowPower &&
-                        (!SmoothnessMode.loadAheadWifiOnly || homeOnWifi)
+                        (!SmoothnessMode.mobileEssentialsOnly || homeOnWifi)
                 },
             ) {
                 if (showHeroSlot) {

@@ -302,6 +302,7 @@ private fun TabbedGridContent(
                             key = { item -> item.lazyKey },
                         ) { keyedItem ->
                             val item = keyedItem.value
+                            com.nuvio.app.features.details.DetailsIdWarmupEffect(item) // Fork: IMDb id ahead of the tap (Wi-Fi)
                             NuvioPosterCard(
                                 title = item.name,
                                 imageUrl = item.poster,

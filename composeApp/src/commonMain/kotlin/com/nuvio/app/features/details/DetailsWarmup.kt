@@ -54,8 +54,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Fork debug: the important moments of opening a title, written to Settings > Advanced >
- * Debug Logs (category "OpenTiming") while Settings > Layout > Performance > Timing logs is on.
- * Times are milliseconds since the poster tap.
+ * Debug Logs (category "OpenTiming"). A few lines per open. Times are milliseconds since the
+ * poster tap.
  */
 internal object OpenTiming {
     private var start: TimeMark? = null
@@ -68,11 +68,10 @@ internal object OpenTiming {
         pageStarts = 0
         loadingScreens = 0
         heroes = 0
-        if (SmoothnessMode.debugLogs) InAppLogger.info("OpenTiming", "---- tap $label")
+        InAppLogger.info("OpenTiming", "---- tap $label")
     }
 
     fun log(event: String) {
-        if (!SmoothnessMode.debugLogs) return
         val ms = start?.elapsedNow()?.inWholeMilliseconds
         InAppLogger.info("OpenTiming", if (ms != null) "+${ms}ms $event" else "(no tap) $event")
     }
@@ -103,9 +102,9 @@ internal object OpenTiming {
 /**
  * Fork: head start for the details page.
  *
- * - Opening: the catalog item's TMDB id is turned into its IMDb id from a list saved on the phone
- *   ("Open titles faster"), so the page doesn't wait for TMDB. On Wi-Fi (or with "On mobile data,
- *   only essentials" off) the ids of titles on screen are looked up before they're tapped.
+ * - Opening: the catalog item's TMDB id is turned into its IMDb id from a list saved on the phone,
+ *   so the page doesn't wait for TMDB. On Wi-Fi (or with "On mobile data, only essentials" off)
+ *   the ids and backdrops of titles on screen are fetched before they're tapped.
  * - Its backdrop and logo start downloading the moment it's tapped, and its details start loading
  *   before the page push.
  * - While the details load, the page shows that backdrop with the page's own crop and colour
@@ -152,14 +151,14 @@ internal object DetailsWarmup {
     private val warming = HashSet<String>()
     private val warmLimit = Semaphore(2)
 
-    /** The saved IMDb id for a "tmdb:" id, or null (also when "Open titles faster" is off). */
+    /** The saved IMDb id for a "tmdb:" id, or null. */
     fun savedImdbId(type: String, id: String): String? {
-        if (!SmoothnessMode.fastOpen || !id.startsWith("tmdb:")) return null
+        if (!id.startsWith("tmdb:")) return null
         return savedIds[key(type, id)]
     }
 
     fun rememberImdbId(type: String, id: String, imdbId: String?) {
-        if (!SmoothnessMode.fastOpen || !id.startsWith("tmdb:") || imdbId?.startsWith("tt") != true) return
+        if (!id.startsWith("tmdb:") || imdbId?.startsWith("tt") != true) return
         val key = key(type, id)
         if (savedIds[key] == imdbId) return
         savedIds.remove(key)
@@ -174,7 +173,7 @@ internal object DetailsWarmup {
 
     /** An extra: look up a title's IMDb id before it's tapped (Wi-Fi, or essentials-only off). */
     fun warmId(type: String, id: String) {
-        if (!id.startsWith("tmdb:") || !SmoothnessMode.fastOpen || !SmoothnessMode.extrasAllowed) return
+        if (!id.startsWith("tmdb:") || !SmoothnessMode.extrasAllowed) return
         val key = key(type, id)
         if (savedIds.containsKey(key) || !warming.add(key)) return
         val tmdbId = id.removePrefix("tmdb:").toIntOrNull() ?: return
@@ -183,6 +182,30 @@ internal object DetailsWarmup {
                 runCatching { TmdbService.tmdbToImdb(tmdbId = tmdbId, mediaType = type) }.getOrNull()
             }
             if (imdbId?.startsWith("tt") == true) rememberImdbId(type, id, imdbId) else warming.remove(key)
+        }
+    }
+
+    private val warmedBackdrops = HashSet<String>()
+
+    /**
+     * An extra: download a title's backdrop to the phone before it's tapped (Wi-Fi, or
+     * essentials-only off). Only the file is kept; it's decoded small and not kept in memory.
+     */
+    fun warmBackdrop(url: String?) {
+        if (url.isNullOrBlank() || !SmoothnessMode.extrasAllowed || !warmedBackdrops.add(url)) return
+        val context = imageContext ?: run { warmedBackdrops.remove(url); return }
+        scope.launch {
+            warmLimit.withPermit {
+                runCatching {
+                    SingletonImageLoader.get(context).execute(
+                        ImageRequest.Builder(context)
+                            .data(url)
+                            .size(Size(96, 54))
+                            .memoryCachePolicy(CachePolicy.DISABLED)
+                            .build(),
+                    )
+                }
+            }
         }
     }
 
@@ -293,14 +316,17 @@ internal object DetailsWarmup {
     private fun key(type: String, id: String) = "$type:$id"
 }
 
-/** Fork: on Wi-Fi, look up a catalog title's IMDb id shortly after its card appears. */
+/**
+ * Fork: on Wi-Fi, shortly after a catalog card appears, look up its IMDb id and download its
+ * backdrop, so tapping it opens the page with the picture already there.
+ */
 @Composable
 internal fun DetailsIdWarmupEffect(item: MetaPreview) {
-    if (!item.id.startsWith("tmdb:")) return
     LaunchedEffect(item.type, item.id) {
         // Cards that scroll straight past are skipped.
         delay(300.milliseconds)
         DetailsWarmup.warmId(item.type, item.id)
+        DetailsWarmup.warmBackdrop(item.banner)
     }
 }
 
@@ -339,7 +365,6 @@ private fun rememberLoadingBackground(url: String?): Color {
  */
 @Composable
 internal fun DetailsLoadingPlaceholder(type: String, id: String) {
-    if (!SmoothnessMode.loadingBackdrop) return
     val url = remember(type, id) {
         DetailsWarmup.placeholderBackdrop(type, id).also {
             if (it == null) OpenTiming.loadingScreenShown("no backdrop (plain screen)")

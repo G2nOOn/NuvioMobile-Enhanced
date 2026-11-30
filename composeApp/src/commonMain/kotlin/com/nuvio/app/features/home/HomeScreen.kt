@@ -1032,7 +1032,6 @@ fun HomeScreen(
                 // Fork: build the rows just below the screen ahead of time (posters included),
                 // per Settings > Layout > Performance, and never in Low Power Mode.
                 cacheWindow = HomeRowsCacheWindow.takeIf {
-                    SmoothnessMode.loadAhead &&
                         SmoothnessMode.deviceReason != SmoothnessReason.LowPower &&
                         (!SmoothnessMode.mobileEssentialsOnly || homeOnWifi)
                 },

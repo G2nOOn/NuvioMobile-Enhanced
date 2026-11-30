@@ -15,11 +15,7 @@ import com.nuvio.app.features.downloads.DownloadNetworkGuard
 object SmoothnessMode {
     private const val UserEnabledKey = "fork_smoothness_mode_enabled"
     private const val AutomaticKey = "fork_smoothness_mode_automatic"
-    private const val LoadAheadKey = "fork_home_load_ahead"
     private const val MobileEssentialsKey = "fork_mobile_data_essentials_only"
-    private const val FastOpenKey = "fork_fast_open"
-    private const val LoadingBackdropKey = "fork_loading_backdrop"
-    private const val DebugLogsKey = "fork_debug_logs"
 
     var userEnabled: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(UserEnabledKey) ?: false)
         private set
@@ -27,27 +23,12 @@ object SmoothnessMode {
     var automatic: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(AutomaticKey) ?: true)
         private set
 
-    /** Home prepares the rows just below the screen (posters included) before you scroll. */
-    var loadAhead: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(LoadAheadKey) ?: true)
-        private set
-
     /**
      * On mobile data, only do what's needed for what you're looking at now; skip the extras that
-     * load things before you need them (Home rows ahead, title lookups ahead). Wi-Fi does everything.
+     * load things before you need them (Home rows ahead, title ids and backdrops ahead). Wi-Fi
+     * does everything.
      */
     var mobileEssentialsOnly: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(MobileEssentialsKey) ?: true)
-        private set
-
-    /** Titles open without waiting for TMDB: IMDb ids are saved, and looked up ahead (an extra). */
-    var fastOpen: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(FastOpenKey) ?: true)
-        private set
-
-    /** While a title's details load, show its backdrop the way the page will show it. */
-    var loadingBackdrop: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(LoadingBackdropKey) ?: true)
-        private set
-
-    /** The fork's own timing lines in Debug Logs (OpenTiming, SettingsTiming). */
-    var debugLogs: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(DebugLogsKey) ?: true)
         private set
 
     /** True on Wi-Fi, or anywhere when "On mobile data, only essentials" is off. */
@@ -70,29 +51,9 @@ object SmoothnessMode {
         SmoothnessPlatform.saveBoolean(UserEnabledKey, enabled)
     }
 
-    fun updateLoadAhead(enabled: Boolean) {
-        loadAhead = enabled
-        SmoothnessPlatform.saveBoolean(LoadAheadKey, enabled)
-    }
-
     fun updateMobileEssentialsOnly(enabled: Boolean) {
         mobileEssentialsOnly = enabled
         SmoothnessPlatform.saveBoolean(MobileEssentialsKey, enabled)
-    }
-
-    fun updateFastOpen(enabled: Boolean) {
-        fastOpen = enabled
-        SmoothnessPlatform.saveBoolean(FastOpenKey, enabled)
-    }
-
-    fun updateLoadingBackdrop(enabled: Boolean) {
-        loadingBackdrop = enabled
-        SmoothnessPlatform.saveBoolean(LoadingBackdropKey, enabled)
-    }
-
-    fun updateDebugLogs(enabled: Boolean) {
-        debugLogs = enabled
-        SmoothnessPlatform.saveBoolean(DebugLogsKey, enabled)
     }
 
     fun updateAutomatic(enabled: Boolean) {

@@ -173,7 +173,6 @@ fun SettingsScreen(
         modifier = modifier.fillMaxSize(),
     ) {
         val screenActive = LocalScreenActive.current
-        val settingsTiming = rememberSettingsTimingProbe(initialPageName)
         val pageStateHolder = rememberSaveableStateHolder()
 
         val selectedTheme by remember {
@@ -298,34 +297,6 @@ fun SettingsScreen(
                 ?: SettingsPage.Root
         }
         val previousPage = page.previousPage()
-        settingsTiming.Watch(
-            page = page.name,
-            active = screenActive && isSelectedTab,
-            watched = listOf(
-                "selectedTheme" to { selectedTheme },
-                "amoledEnabled" to { amoledEnabled },
-                "selectedAppLanguage" to { selectedAppLanguage },
-                "appIconState" to { appIconState },
-                "tmdbSettings" to { tmdbSettings },
-                "omdbApiKey" to { omdbApiKey },
-                "mdbListSettings" to { mdbListSettings },
-                "debridSettings" to { debridSettings },
-                "traktAuthUiState" to { traktAuthUiState },
-                "simklAuthUiState" to { simklAuthUiState },
-                "traktCommentsEnabled" to { traktCommentsEnabled },
-                "mdbListConnected" to { mdbListConnected },
-                "trackingSettingsUiState" to { trackingSettingsUiState },
-                "addonsUiState" to { addonsUiState },
-                "homescreenSettingsUiState" to { homescreenSettingsUiState },
-                "collections" to { collections },
-                "metaScreenSettingsUiState" to { metaScreenSettingsUiState },
-                "continueWatchingPreferencesUiState" to { continueWatchingPreferencesUiState },
-                "posterCardStyleUiState" to { posterCardStyleUiState },
-                "episodeReleaseNotificationsUiState" to { episodeReleaseNotificationsUiState },
-                "profileSettingsState" to { profileSettingsState },
-                "liveTvUiState" to { liveTvUiState },
-            ),
-        )
 
         fun openPage(targetPage: SettingsPage) {
             if (!targetPage.isEnabledByPolicy()) return

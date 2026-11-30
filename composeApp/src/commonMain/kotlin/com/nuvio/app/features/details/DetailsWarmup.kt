@@ -2,11 +2,18 @@ package com.nuvio.app.features.details
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -22,6 +29,7 @@ import coil3.memory.MemoryCache
 import coil3.size.Size
 import com.nuvio.app.core.logging.InAppLogger
 import com.nuvio.app.core.poster.CustomPosterFallbackInterceptor
+import com.nuvio.app.features.home.MetaPreview
 import com.nuvio.app.navigation.DetailRoute
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
@@ -80,6 +88,12 @@ internal object DetailsWarmup {
     private var tappedAt: TimeMark? = null
     private val placeholders = LinkedHashMap<String, PosterImage>()
 
+    /** The catalog's backdrop for the title being opened, known before the page push. */
+    private var pendingBackdrop: String? = null
+    private var pendingBackdropAt: TimeMark? = null
+    private val backdrops = LinkedHashMap<String, String>()
+    private val BackdropWindow = 10.seconds
+
     private var lastOpenedKey: String? = null
     private var lastOpenedAt: TimeMark? = null
 
@@ -96,6 +110,36 @@ internal object DetailsWarmup {
         // Runs as soon as the main thread has finished the tap and anything else queued on it.
         scope.launch { OpenTiming.log("main thread free again after tap") }
     }
+
+    /**
+     * Called with the catalog item as soon as it is opened (before any id lookup): remembers its
+     * backdrop for the loading screen and starts downloading it into memory straight away.
+     */
+    fun onPreviewOpening(meta: MetaPreview) {
+        val url = meta.banner?.takeIf { it.isNotBlank() }
+        if (url != null && url == pendingBackdrop) return
+        pendingBackdrop = url
+        pendingBackdropAt = TimeSource.Monotonic.markNow()
+        if (url == null) {
+            OpenTiming.log("catalog backdrop: none for ${meta.type}:${meta.id}")
+            return
+        }
+        val context = imageContext ?: run { OpenTiming.log("catalog backdrop ${shortUrl(url)}: no image context"); return }
+        OpenTiming.log("catalog backdrop ${shortUrl(url)} cache: ${cacheReport(context, PosterImage(url, null))}")
+        runCatching {
+            SingletonImageLoader.get(context).enqueue(
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .listener(
+                        onSuccess = { _, result -> OpenTiming.log("catalog backdrop downloaded from ${result.dataSource}") },
+                        onError = { _, result -> OpenTiming.log("catalog backdrop FAILED: ${errorText(result.throwable)}") },
+                    )
+                    .build(),
+            )
+        }.onFailure { OpenTiming.log("catalog backdrop threw ${errorText(it)}") }
+    }
+
+    fun placeholderBackdrop(type: String, id: String): String? = backdrops[key(type, id)]
 
     /** False when the same title was opened a moment ago (a double tap). */
     fun shouldOpen(route: DetailRoute): Boolean {
@@ -121,7 +165,17 @@ internal object DetailsWarmup {
             placeholders[key] = poster
             while (placeholders.size > MaxPlaceholders) placeholders.remove(placeholders.keys.first())
         }
-        OpenTiming.log("placeholder ${if (poster != null) "saved" else "MISSING"}; checking saved details")
+        val backdrop = pendingBackdrop?.takeIf { pendingBackdropAt?.elapsedNow()?.let { it < BackdropWindow } == true }
+        pendingBackdrop = null
+        pendingBackdropAt = null
+        if (backdrop != null) {
+            backdrops.remove(key)
+            backdrops[key] = backdrop
+            while (backdrops.size > MaxPlaceholders) backdrops.remove(backdrops.keys.first())
+        }
+        OpenTiming.log(
+            "placeholder ${if (poster != null) "saved" else "MISSING"}, backdrop ${if (backdrop != null) "saved" else "MISSING"}; checking saved details",
+        )
         val cached = MetaDetailsRepository.peek(route.type, route.id) != null
         OpenTiming.log("detailsCached=$cached; starting details load")
         runCatching { MetaDetailsRepository.load(route.type, route.id) }
@@ -214,66 +268,91 @@ internal object DetailsWarmup {
     private fun key(type: String, id: String) = "$type:$id"
 }
 
-/** Fork: the tapped poster, softly scaled up and darkened, shown while details load. */
+/** Same size as the phone/iPad hero in DetailHero, so the page appears around the same picture. */
+private fun loadingHeroHeight(maxWidth: Dp): Dp =
+    if (maxWidth < 600.dp) {
+        (maxWidth * 1.33f).coerceIn(420.dp, 760.dp)
+    } else {
+        (maxWidth * 0.42f).coerceIn(300.dp, 420.dp)
+    }
+
+/**
+ * Fork: while details load, the title's backdrop (from the catalog) is shown where the details
+ * page puts it, fading into the page background. Without a known backdrop it stays plain.
+ */
 @Composable
 internal fun DetailsLoadingPlaceholder(type: String, id: String) {
     val context = LocalPlatformContext.current
-    val poster = remember(type, id) {
-        DetailsWarmup.placeholderPoster(type, id).also {
-            OpenTiming.log("loading screen shown, poster ${if (it != null) "found" else "NOT FOUND"}")
-            if (it != null) OpenTiming.log("loading-screen poster cache: ${DetailsWarmup.cacheReport(context, it)}")
+    val url = remember(type, id) {
+        DetailsWarmup.placeholderBackdrop(type, id).also {
+            OpenTiming.log("loading screen shown, backdrop ${if (it != null) "found" else "NOT FOUND (plain screen)"}")
+            if (it != null) OpenTiming.log("loading-screen backdrop cache: ${DetailsWarmup.cacheReport(context, DetailsWarmup.PosterImage(it, null))}")
         }
     } ?: return
-    val request = remember(poster, context) { DetailsWarmup.posterRequest(context, poster) }
-    Box(modifier = Modifier.fillMaxSize()) {
-        AsyncImage(
-            model = request,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-            onLoading = { OpenTiming.log("loading-screen poster: loading started") },
-            onSuccess = { OpenTiming.log("loading-screen poster drawn from ${it.result.dataSource}") },
-            onError = { OpenTiming.log("loading-screen poster FAILED: ${DetailsWarmup.errorText(it.result.throwable)}") },
-        )
+    val pageBackground = MaterialTheme.colorScheme.background
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val heroHeight = loadingHeroHeight(maxWidth)
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color.Black.copy(alpha = 0.45f),
-                        0.6f to Color.Black.copy(alpha = 0.7f),
-                        1f to Color.Black.copy(alpha = 0.92f),
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(heroHeight)
+                .graphicsLayer { clip = true },
+        ) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = 1.08f
+                        scaleY = 1.08f
+                    },
+                onLoading = { OpenTiming.log("loading-screen backdrop: loading started") },
+                onSuccess = { OpenTiming.log("loading-screen backdrop drawn from ${it.result.dataSource}") },
+                onError = { OpenTiming.log("loading-screen backdrop FAILED: ${DetailsWarmup.errorText(it.result.throwable)}") },
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.55f to Color.Transparent,
+                            1f to pageBackground,
+                        ),
                     ),
-                ),
-        )
+            )
+        }
     }
 }
 
 /**
- * Fork: drawn under the hero backdrop so the top of the page shows the tapped poster (or the
- * title's poster) while the big backdrop image is still loading, instead of black.
+ * Fork: drawn under the hero backdrop so the top of the page shows the catalog's backdrop while
+ * the page's own backdrop is still loading, instead of black. Usually it is the same picture,
+ * already in memory.
  */
 @Composable
 internal fun DetailsHeroPlaceholder(type: String, id: String, fallbackPoster: String?, modifier: Modifier = Modifier) {
     val context = LocalPlatformContext.current
-    val poster = remember(type, id, fallbackPoster) {
-        (
-            DetailsWarmup.placeholderPoster(type, id)
-                ?: fallbackPoster?.takeIf { it.isNotBlank() }?.let { DetailsWarmup.PosterImage(it, null) }
-            ).also {
+    val url = remember(type, id) {
+        DetailsWarmup.placeholderBackdrop(type, id).also {
             OpenTiming.log(
-                if (it == null) "hero poster: none to show"
-                else "hero poster ${DetailsWarmup.shortUrl(it.url)} cache: ${DetailsWarmup.cacheReport(context, it)}",
+                if (it == null) "hero placeholder: no catalog backdrop"
+                else "hero placeholder backdrop ${DetailsWarmup.shortUrl(it)} cache: ${DetailsWarmup.cacheReport(context, DetailsWarmup.PosterImage(it, null))}",
             )
         }
     } ?: return
-    val request = remember(poster, context) { DetailsWarmup.posterRequest(context, poster) }
     AsyncImage(
-        model = request,
+        model = url,
         contentDescription = null,
         contentScale = ContentScale.Crop,
-        modifier = modifier.graphicsLayer { alpha = 0.85f },
-        onSuccess = { OpenTiming.log("hero poster drawn from ${it.result.dataSource}") },
-        onError = { OpenTiming.log("hero poster FAILED: ${DetailsWarmup.errorText(it.result.throwable)}") },
+        modifier = modifier.graphicsLayer {
+            scaleX = 1.08f
+            scaleY = 1.08f
+        },
+        onSuccess = { OpenTiming.log("hero placeholder drawn from ${it.result.dataSource}") },
+        onError = { OpenTiming.log("hero placeholder FAILED: ${DetailsWarmup.errorText(it.result.throwable)}") },
     )
 }

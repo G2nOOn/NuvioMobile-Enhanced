@@ -467,7 +467,7 @@ fun MetaDetailsScreen(
         ) {
             when {
             displayedMeta == null && uiState.isLoading -> {
-                DetailsLoadingPlaceholder(type = type, id = id) // Fork: tapped poster instead of black
+                DetailsLoadingPlaceholder(type = type, id = id) // Fork: catalog backdrop instead of black
                 NuvioLoadingIndicator(
                     modifier = Modifier.align(Alignment.Center),
                 )

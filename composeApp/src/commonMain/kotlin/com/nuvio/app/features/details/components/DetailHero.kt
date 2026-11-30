@@ -135,7 +135,7 @@ fun DetailHero(
                 ) {
                     val imageUrl = meta.background ?: meta.poster
                     if (imageUrl != null) {
-                        // Fork: poster underneath until the backdrop fades in (no black hero).
+                        // Fork: catalog backdrop underneath until the backdrop fades in (no black hero).
                         DetailsHeroPlaceholder(
                             type = meta.type,
                             id = meta.id,

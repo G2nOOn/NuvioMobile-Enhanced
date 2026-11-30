@@ -48,6 +48,7 @@ internal typealias ContentPlayAction = (
 internal fun rememberOpenMeta(navController: NuvioNavigator): (MetaPreview) -> Unit {
     val scope = rememberCoroutineScope()
     return { preview ->
+        com.nuvio.app.features.details.DetailsWarmup.onPreviewOpening(preview) // Fork: start the backdrop before the id lookup
         scope.launch {
             val resolvedId = if (preview.id.startsWith("tmdb:")) {
                 val tmdbId = preview.id.removePrefix("tmdb:").toIntOrNull()

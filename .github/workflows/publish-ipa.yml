@@ -4,6 +4,8 @@ name: Publish IPA for Feather
 # as a GitHub Release and add it to the Feather/AltStore source on the
 # "feather-source" branch:
 # https://raw.githubusercontent.com/<owner>/<repo>/feather-source/source.json
+# Debug TEST builds are published as a separate app, "Nuvio TEST" (com.nuvio.media.test), with
+# its own Feather entry and "imdb-test-..." pre-release, so they never replace the normal app.
 
 on:
   workflow_run:
@@ -100,12 +102,47 @@ jobs:
                   raise SystemExit(f"unexpected {key}: {value!r}")
               print(f"{key}={value}")
           PY
-          cat ipa-info.env >> "${GITHUB_OUTPUT}"
           . ./ipa-info.env
-          if [[ "${bundle}" != "com.nuvio.media" ]]; then
+          if [[ "${TEST_BUILD}" == "true" ]]; then
+            # Debug builds come out of Xcode as com.nuvio.app. A TEST build becomes its own app,
+            # "Nuvio TEST" (com.nuvio.media.test), so it installs next to the normal Nuvio
+            # instead of over it, and never touches the normal app's Feather entry.
+            if [[ "${bundle}" != "com.nuvio.app" && "${bundle}" != "com.nuvio.media" ]]; then
+              echo "::error::Unexpected bundle ID ${bundle}"
+              exit 1
+            fi
+            python3 - "${ipa}" "${bundle}" <<'PY'
+          import os, plistlib, re, shutil, subprocess, sys, tempfile, zipfile
+          ipa, old_id = os.path.abspath(sys.argv[1]), sys.argv[2]
+          new_id = "com.nuvio.media.test"
+          work = tempfile.mkdtemp()
+          with zipfile.ZipFile(ipa) as z:
+              names = [n for n in z.namelist()
+                       if re.fullmatch(r"Payload/[^/]+\.app/(PlugIns/[^/]+\.appex/)?Info\.plist", n)]
+              z.extractall(work, names)
+          for name in names:
+              path = os.path.join(work, name)
+              raw = open(path, "rb").read()
+              fmt = plistlib.FMT_BINARY if raw.startswith(b"bplist") else plistlib.FMT_XML
+              info = plistlib.loads(raw)
+              bid = info["CFBundleIdentifier"]
+              if bid != old_id and not bid.startswith(old_id + "."):
+                  raise SystemExit(f"unexpected bundle ID {bid} in {name}")
+              info["CFBundleIdentifier"] = new_id + bid[len(old_id):]
+              if "/PlugIns/" not in name:
+                  info["CFBundleDisplayName"] = "Nuvio TEST"
+              open(path, "wb").write(plistlib.dumps(info, fmt=fmt))
+              print(f"{name}: {bid} -> {info['CFBundleIdentifier']}")
+          subprocess.run(["zip", "-q", ipa, *names], cwd=work, check=True)
+          shutil.rmtree(work)
+          PY
+            bundle="com.nuvio.media.test"
+            sed -i "s/^bundle=.*/bundle=${bundle}/" ipa-info.env
+          elif [[ "${bundle}" != "com.nuvio.media" ]]; then
             echo "::error::Unexpected bundle ID ${bundle}"
             exit 1
           fi
+          cat ipa-info.env >> "${GITHUB_OUTPUT}"
           # Remove ~50 MB of leftover debugging names from the app. Only internal (local) symbol
           # names go; the export table and dynamic-linking info the app needs stay identical.
           if ! bash src/.github/strip-ipa.sh "${ipa}" >> "${GITHUB_STEP_SUMMARY}"; then
@@ -177,13 +214,19 @@ jobs:
           parts = ["What's new in this build:", *[f"• {line}" for line in new]]
           test_build = os.environ.get("TEST_BUILD") == "true"
           if test_build:
-              parts = ["TEST BUILD: a quick build for checking a fix. It runs a little slower than "
-                       "normal builds; the next normal build replaces it.", ""] + parts
-          if os.environ.get("SAME_VERSION") or test_build:
-              parts += ["", "Same version number as before, so Feather won't show this as an update: "
-                            "install it again from the source to get these changes."]
-          parts += ["", "Install: sign it in Feather with the same certificate as your installed Nuvio "
-                        "and install it over the existing app (don't delete the old one)."]
+              parts = ["TEST BUILD: a quick build for checking a fix. It installs as a separate app "
+                       "called \"Nuvio TEST\", next to your normal Nuvio, which isn't touched. "
+                       "It runs a little slower than normal builds.", ""] + parts
+              parts += ["", "Install: in Feather, open \"Nuvio TEST\" in the source, sign it with your "
+                            "certificate and install. It has its own settings, so sign in to your Nuvio "
+                            "account in it to bring your addons over. Delete it whenever you like; "
+                            "a newer TEST build installs over it."]
+          else:
+              if os.environ.get("SAME_VERSION"):
+                  parts += ["", "Same version number as before, so Feather won't show this as an update: "
+                                "install it again from the source to get these changes."]
+              parts += ["", "Install: sign it in Feather with the same certificate as your installed Nuvio "
+                            "and install it over the existing app (don't delete the old one)."]
           if upstream_notes:
               parts += ["", f"Changes in Nuvio Enhanced {version} itself:", upstream_notes]
           text = "\n".join(parts) + "\n"
@@ -225,6 +268,7 @@ jobs:
           TAG: ${{ steps.ipa.outputs.tag }}
           FILE: ${{ steps.ipa.outputs.file }}
           VERSION: ${{ steps.ipa.outputs.version }}
+          BUNDLE: ${{ steps.ipa.outputs.bundle }}
         run: |
           release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
           asset="$(basename "${FILE}")"
@@ -253,9 +297,27 @@ jobs:
               data["apps"] = [a for a in data["apps"] if a.get("bundleIdentifier") == "com.nuvio.media"][:1]
               data["apps"][0]["name"] = "Nuvio Enhanced (IMDb)"
               data["apps"][0]["versions"] = []
-          app = data["apps"][0]
-          # A rebuilt version replaces the old entry for that version.
-          app["versions"] = [v for v in app["versions"] if v.get("version") != version]
+          bundle = os.environ["BUNDLE"]
+          apps = [a for a in data["apps"] if a.get("bundleIdentifier") == bundle]
+          if apps:
+              app = apps[0]
+          else:
+              # First TEST build: a second app in the source, so it never replaces the normal one.
+              import copy
+              main = next(a for a in data["apps"] if a.get("bundleIdentifier") == "com.nuvio.media")
+              app = copy.deepcopy(main)
+              app["bundleIdentifier"] = bundle
+              app["name"] = "Nuvio TEST"
+              app["subtitle"] = "Quick test builds for checking fixes. Installs next to the normal Nuvio."
+              app["versions"] = []
+              for key in ("version", "versionDate", "versionDescription", "downloadURL", "size"):
+                  app.pop(key, None)
+              data["apps"].append(app)
+          # A rebuilt version replaces the old entry for that version (TEST builds: always keep just the newest).
+          if bundle.endswith(".test"):
+              app["versions"] = []
+          else:
+              app["versions"] = [v for v in app["versions"] if v.get("version") != version]
           json.dump(data, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
           PY
 
@@ -271,7 +333,8 @@ jobs:
           import json
           path = "source/source.json"
           data = json.load(open(path, encoding="utf-8"))
-          data["apps"][0]["versions"] = data["apps"][0]["versions"][:10]
+          for app in data["apps"]:
+              app["versions"] = app["versions"][:10]
           json.dump(data, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
           open(path, "a", encoding="utf-8").write("\n")
           PY

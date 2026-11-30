@@ -49,3 +49,17 @@ done
 
 (cd "${work}" && zip -q "${ipa}" "${exe_path}")
 echo "Removed debugging data: app executable $((before / 1000000)) MB -> $((after / 1000000)) MB"
+
+# The Chinese/Japanese/Korean fallback font mpv ships (~16 MB). Subtitles don't need it on
+# iPhone: libass finds iOS's own fonts through CoreText, and those cover these languages.
+font_path="$(python3 - "${ipa}" <<'PY'
+import re, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    print(next((n for n in z.namelist() if re.fullmatch(r"Payload/[^/]+\.app/subfont\.ttf", n)), ""))
+PY
+)"
+if [[ -n "${font_path}" ]]; then
+  zip -q -d "${ipa}" "${font_path}" >/dev/null
+  echo
+  echo "Removed the 16 MB Chinese/Japanese/Korean fallback subtitle font (subfont.ttf); iOS's own fonts are used instead"
+fi

@@ -1,6 +1,6 @@
 name: Publish IPA for Feather
 
-# After a successful Release "Build Test IPA" run on "enhanced", publish the IPA
+# After a successful "Build Test IPA" run (Release, or Debug as a quick TEST build) on "enhanced", publish the IPA
 # as a GitHub Release and add it to the Feather/AltStore source on the
 # "feather-source" branch:
 # https://raw.githubusercontent.com/<owner>/<repo>/feather-source/source.json
@@ -50,14 +50,22 @@ jobs:
             echo "::error::Run ${RUN_ID} did not succeed."
             exit 1
           fi
-          artifact="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" \
-            --jq '[.artifacts[] | select(.name | startswith("nuvio-test-Release-ipa-")) | .name][0] // empty')"
+          artifacts="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" --jq '[.artifacts[].name]')"
+          artifact="$(jq -r '[.[] | select(startswith("nuvio-test-Release-ipa-"))][0] // empty' <<<"${artifacts}")"
+          test_build=false
           if [[ -z "${artifact}" ]]; then
-            echo "Run ${RUN_ID} has no Release IPA (Debug build?). Nothing to publish."
+            # A quick Debug build: published as a test build so a fix can be checked without
+            # waiting for the ~2 hour Release build.
+            artifact="$(jq -r '[.[] | select(startswith("nuvio-test-Debug-ipa-"))][0] // empty' <<<"${artifacts}")"
+            test_build=true
+          fi
+          if [[ -z "${artifact}" ]]; then
+            echo "Run ${RUN_ID} has no IPA. Nothing to publish."
             echo "skip=true" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
           echo "skip=false" >> "${GITHUB_OUTPUT}"
+          echo "test_build=${test_build}" >> "${GITHUB_OUTPUT}"
           echo "artifact=${artifact}" >> "${GITHUB_OUTPUT}"
           echo "sha=$(jq -r .head_sha <<<"${run_json}")" >> "${GITHUB_OUTPUT}"
 
@@ -74,6 +82,8 @@ jobs:
         id: ipa
         env:
           ARTIFACT: ${{ steps.run.outputs.artifact }}
+          TEST_BUILD: ${{ steps.run.outputs.test_build }}
+          SHA: ${{ steps.run.outputs.sha }}
         run: |
           gh run download "${RUN_ID}" --repo "${GITHUB_REPOSITORY}" -n "${ARTIFACT}" -D artifact
           ipa="$(find artifact -name '*.ipa' -print -quit)"
@@ -105,7 +115,14 @@ jobs:
           final="out/Nuvio-IMDb-${version}-${build}.ipa"
           mv "${ipa}" "${final}"
           echo "file=${final}" >> "${GITHUB_OUTPUT}"
-          echo "tag=imdb-${version}-${build}" >> "${GITHUB_OUTPUT}"
+          if [[ "${TEST_BUILD}" == "true" ]]; then
+            final="out/Nuvio-IMDb-${version}-${build}-test.ipa"
+            mv "out/Nuvio-IMDb-${version}-${build}.ipa" "${final}"
+            echo "file=${final}" >> "${GITHUB_OUTPUT}"
+            echo "tag=imdb-test-${version}-${build}-${SHA:0:7}" >> "${GITHUB_OUTPUT}"
+          else
+            echo "tag=imdb-${version}-${build}" >> "${GITHUB_OUTPUT}"
+          fi
 
       - name: Write release notes
         if: steps.run.outputs.skip == 'false'
@@ -114,11 +131,12 @@ jobs:
           BUILD: ${{ steps.ipa.outputs.build }}
           TAG: ${{ steps.ipa.outputs.tag }}
           SHA: ${{ steps.run.outputs.sha }}
+          TEST_BUILD: ${{ steps.run.outputs.test_build }}
         run: |
           # What changed since the last published build:
           # - "Release-note:" lines in this fork's own commits (plain-language notes for the user)
           # - upstream releases merged by the auto-update
-          prev_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=5" --jq '.[0] // {}')"
+          prev_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=10" --jq '[.[] | select(.prerelease | not)][0] // {}')"
           prev="$(jq -r '.body // ""' <<<"${prev_json}" | grep -oE 'built-from: [0-9a-f]{40}' | head -n 1 | cut -d' ' -f2 || true)"
           if [[ -z "${prev}" ]]; then
             prev="$(jq -r '.target_commitish // ""' <<<"${prev_json}")"
@@ -157,7 +175,11 @@ jobs:
           if not new:
               new = ["Rebuilt with no visible changes"]
           parts = ["What's new in this build:", *[f"• {line}" for line in new]]
-          if os.environ.get("SAME_VERSION"):
+          test_build = os.environ.get("TEST_BUILD") == "true"
+          if test_build:
+              parts = ["TEST BUILD: a quick build for checking a fix. It runs a little slower than "
+                       "normal builds; the next normal build replaces it.", ""] + parts
+          if os.environ.get("SAME_VERSION") or test_build:
               parts += ["", "Same version number as before, so Feather won't show this as an update: "
                             "install it again from the source to get these changes."]
           parts += ["", "Install: sign it in Feather with the same certificate as your installed Nuvio "
@@ -178,8 +200,15 @@ jobs:
           SHA: ${{ steps.run.outputs.sha }}
           VERSION: ${{ steps.ipa.outputs.version }}
           BUILD: ${{ steps.ipa.outputs.build }}
+          TEST_BUILD: ${{ steps.run.outputs.test_build }}
         run: |
-          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+          if [[ "${TEST_BUILD}" == "true" ]]; then
+            gh release create "${TAG}" "${FILE}" --repo "${GITHUB_REPOSITORY}" \
+              --target "${SHA}" \
+              --title "TEST build ${VERSION} (${BUILD}) ${SHA:0:7}" \
+              --notes-file release-body.md \
+              --prerelease --latest=false
+          elif gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "${TAG}" "${FILE}" --repo "${GITHUB_REPOSITORY}" --clobber
             gh release edit "${TAG}" --repo "${GITHUB_REPOSITORY}" --notes-file release-body.md --latest
           else

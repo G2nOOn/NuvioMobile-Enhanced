@@ -45,7 +45,11 @@ internal class NuvioNavigator(
         }
 
         if (resolvedOptions.launchSingleTop && currentRoute == route) return
-        if (route is DetailRoute) DetailsWarmup.onNavigate(route) // Fork: start loading details now
+        if (route is DetailRoute) {
+            // Fork: a quick double tap must not open the same title twice.
+            if (!DetailsWarmup.shouldOpen(route)) return
+            DetailsWarmup.onNavigate(route) // Fork: start loading details now
+        }
         if (onExternalNavigate != null) {
             onExternalNavigate.invoke(route, resolvedOptions.launchSingleTop)
         } else {

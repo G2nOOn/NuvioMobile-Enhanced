@@ -30,6 +30,7 @@ import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.unit.Dp
 import com.nuvio.app.core.ui.smooth.SmoothnessMode
 import com.nuvio.app.features.details.DetailsWarmup
+import com.nuvio.app.features.details.OpenTiming
 
 internal val LocalPosterClickAnchor = staticCompositionLocalOf<((PosterZoomAnchor) -> Unit)?> { null }
 
@@ -79,6 +80,7 @@ internal fun Modifier.posterCardClickable(
     onLongClick: (() -> Unit)?,
     zoomImageUrl: String? = null,
     zoomCornerRadius: Dp = NuvioTokens.Radius.poster,
+    zoomFallbackImageUrl: String? = null,
 ): Modifier {
     val graphicsContext = LocalGraphicsContext.current
     val source = remember(graphicsContext, zoomImageUrl) { PosterLiftSource(graphicsContext) }
@@ -128,13 +130,15 @@ internal fun Modifier.posterCardClickable(
             indication = if (onPosterClickAnchor == null) LocalIndication.current else null,
             onClick = {
                 if (onClick != null) {
-                    DetailsWarmup.onPosterTapped(zoomImageUrl) // Fork
+                    DetailsWarmup.onPosterTapped(zoomImageUrl, zoomFallbackImageUrl) // Fork
                     source.bounds?.let { bounds ->
                         onPosterClickAnchor?.invoke(
                             PosterZoomAnchor(bounds, zoomImageUrl, zoomCornerRadius).also { it.source = source },
                         )
                     }
+                    OpenTiming.log("tap: calling the screen's open action")
                     onClick()
+                    OpenTiming.log("tap: open action returned")
                 }
             },
             onLongClick = onLongClick?.let { longClick ->

@@ -166,6 +166,7 @@ fun NuvioPosterCard(
                     onLongClick = onLongClick,
                     zoomImageUrl = imageUrl,
                     zoomCornerRadius = posterCardStyle.cornerRadiusDp.dp,
+                    zoomFallbackImageUrl = fallbackImageUrl?.takeIf { it.isNotBlank() && it != imageUrl },
                 ),
             contentAlignment = Alignment.Center,
         ) {

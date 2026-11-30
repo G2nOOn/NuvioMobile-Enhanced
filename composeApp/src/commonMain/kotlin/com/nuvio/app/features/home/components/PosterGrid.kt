@@ -156,6 +156,7 @@ private fun PosterGridTile(
                     onLongClick = onLongClick,
                     zoomImageUrl = item.poster,
                     zoomCornerRadius = cornerRadiusDp.dp,
+                    zoomFallbackImageUrl = item.rawPosterUrl?.takeIf { it.isNotBlank() && it != item.poster },
                 ),
         ) {
             if (item.poster != null) {

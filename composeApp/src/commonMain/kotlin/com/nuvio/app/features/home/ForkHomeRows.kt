@@ -1,6 +1,8 @@
 package com.nuvio.app.features.home
 
 import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +18,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,11 +35,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.lazy.rememberLazyListState
 import coil3.compose.AsyncImage
+import com.nuvio.app.core.format.formatReleaseDateForDisplay
+import com.nuvio.app.core.ui.NuvioPosterCard
+import com.nuvio.app.core.ui.NuvioPosterShape
 import com.nuvio.app.core.ui.NuvioShelfSection
+import com.nuvio.app.core.ui.NuvioViewAllPillSize
+import com.nuvio.app.core.ui.PosterPrefetchTarget
+import com.nuvio.app.core.ui.PosterRowImagePrefetchEffect
 import com.nuvio.app.core.ui.rememberPosterCardStyleUiState
-import com.nuvio.app.features.home.components.HomeCatalogRowSection
-import com.nuvio.app.features.home.components.HomePosterCard
+import com.nuvio.app.features.details.DetailsIdWarmupEffect
+import com.nuvio.app.features.details.DetailsWarmup
 import com.nuvio.app.features.watched.WatchedItem
 import com.nuvio.app.features.watching.application.WatchingState
 import com.nuvio.app.features.watchprogress.WatchProgressEntry
@@ -58,10 +69,17 @@ internal fun HomeUiState.withForkHome(fork: ForkHomeUi): HomeUiState =
 internal fun ForkHomeRefreshEffect(progress: List<WatchProgressEntry>, watched: List<WatchedItem>) {
     if (!ForkHome.enabled) return
     val seeds = remember(progress, watched) { ForkHome.seedsFrom(progress, watched) }
+    val latestSeeds by rememberUpdatedState(seeds)
+    LaunchedEffect(Unit) { ForkHome.applyPosterDefaultsOnce() }
     LaunchedEffect(seeds.take(3).map { it.id }) {
         // History loads in steps at launch; wait for it to settle.
         delay(1500)
-        ForkHome.ensureFresh(seeds)
+        // Then check every few minutes. It only downloads when the saved Home is older than your
+        // refresh choice (Settings > Customise Home), or your recent titles changed.
+        while (true) {
+            ForkHome.ensureFresh(latestSeeds)
+            delay(5 * 60 * 1000L)
+        }
     }
 }
 
@@ -91,9 +109,9 @@ internal fun LazyListScope.forkHomeRows(
                     onPosterClick = open,
                     onPosterLongClick = onPosterLongClick,
                 )
-                else -> HomeCatalogRowSection(
-                    section = row.section,
-                    entries = row.section.items,
+                else -> ForkPosterRow(
+                    title = row.section.title,
+                    items = row.section.items,
                     modifier = Modifier.padding(bottom = 12.dp),
                     sectionPadding = sectionPadding,
                     onViewAllClick = if (row.canSeeAll) onCatalogClick?.let { { it(row.section) } } else null,
@@ -118,19 +136,6 @@ private fun ForkTop10Row(
     onPosterLongClick: ((MetaPreview) -> Unit)?,
 ) {
     val style = rememberPosterCardStyleUiState()
-    if (style.catalogLandscapeModeEnabled) {
-        // Wide cards leave no room for the numbers: a plain row instead.
-        HomeCatalogRowSection(
-            section = row.section,
-            modifier = Modifier.padding(bottom = 12.dp),
-            sectionPadding = sectionPadding,
-            watchedKeys = watchedKeys,
-            fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
-            onPosterClick = onPosterClick,
-            onPosterLongClick = onPosterLongClick,
-        )
-        return
-    }
     val posterHeight = style.heightDp.dp
     val numberSize = posterHeight * 0.62f
     val entries = remember(row.section.items) { row.section.items.withIndex().toList() }
@@ -161,14 +166,10 @@ private fun ForkTop10Row(
                 softWrap = false,
                 modifier = Modifier.padding(top = posterHeight - numberSize * 0.86f),
             )
-            HomePosterCard(
+            ForkPosterCard(
                 item = item,
                 modifier = Modifier.padding(start = numberWidth * 0.78f),
-                isWatched = WatchingState.isPosterWatched(
-                    watchedKeys = watchedKeys,
-                    item = item,
-                    fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
-                ),
+                isWatched = forkIsWatched(item, watchedKeys, fullyWatchedSeriesKeys),
                 onClick = onPosterClick?.let { { it(item) } },
                 onLongClick = onPosterLongClick?.let { { it(item) } },
             )
@@ -229,3 +230,95 @@ private fun ForkServicesRow(row: ForkHomeRowUi, sectionPadding: Dp) {
         }
     }
 }
+
+/**
+ * A row of poster cards. Always posters (2:3), even with wide cards turned on elsewhere.
+ * The card is Nuvio's own, so the lift on press and the glide into the page still work.
+ */
+@Composable
+internal fun ForkPosterRow(
+    title: String,
+    items: List<MetaPreview>,
+    sectionPadding: Dp,
+    watchedKeys: Set<String>,
+    fullyWatchedSeriesKeys: Set<String>,
+    onPosterClick: ((MetaPreview) -> Unit)?,
+    modifier: Modifier = Modifier,
+    onPosterLongClick: ((MetaPreview) -> Unit)? = null,
+    onViewAllClick: (() -> Unit)? = null,
+) {
+    val rowState = rememberLazyListState()
+    val targets = remember(items) {
+        items.map { item ->
+            item.poster?.let { PosterPrefetchTarget(imageUrl = it, fallbackImageUrl = null, shape = NuvioPosterShape.Poster) }
+        }
+    }
+    PosterRowImagePrefetchEffect(state = rowState, targets = targets)
+    NuvioShelfSection(
+        title = title,
+        entries = items,
+        modifier = modifier,
+        headerHorizontalPadding = sectionPadding,
+        rowContentPadding = PaddingValues(horizontal = sectionPadding),
+        onViewAllClick = onViewAllClick,
+        viewAllPillSize = NuvioViewAllPillSize.Compact,
+        key = { it.stableKey() },
+        state = rowState,
+    ) { item ->
+        ForkPosterCard(
+            item = item,
+            isWatched = forkIsWatched(item, watchedKeys, fullyWatchedSeriesKeys),
+            onClick = onPosterClick?.let { { it(item) } },
+            onLongClick = onPosterLongClick?.let { { it(item) } },
+        )
+    }
+}
+
+@Composable
+internal fun ForkPosterCard(
+    item: MetaPreview,
+    modifier: Modifier = Modifier,
+    isWatched: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val style = rememberPosterCardStyleUiState()
+    DetailsIdWarmupEffect(item)
+    NuvioPosterCard(
+        title = item.name,
+        imageUrl = item.poster ?: item.banner,
+        modifier = modifier,
+        fallbackImageUrl = item.rawPosterUrl,
+        shape = NuvioPosterShape.Poster,
+        detailLine = if (style.hideLabelsEnabled) null else item.releaseInfo?.let { formatReleaseDateForDisplay(it) },
+        showTitleBelow = !style.hideLabelsEnabled,
+        isWatched = isWatched,
+        onClick = onClick,
+        onLongClick = onLongClick,
+    )
+}
+
+/** Watched badge for TMDB-id cards too (uses the IMDb id when it's known). */
+internal fun forkIsWatched(item: MetaPreview, watchedKeys: Set<String>, fullyWatchedSeriesKeys: Set<String>): Boolean {
+    val resolved = DetailsWarmup.savedImdbId(item.type, item.id)?.let { item.copy(id = it) } ?: item
+    return WatchingState.isPosterWatched(
+        watchedKeys = watchedKeys,
+        item = resolved,
+        fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+    )
+}
+
+/** Fork: "Not interested" in the long-press menu on any poster (only with For You Home on). */
+internal fun forkPosterActions(preview: MetaPreview): List<com.nuvio.app.core.ui.PosterZoomOverlayAction> =
+    if (!ForkHome.enabled) {
+        emptyList()
+    } else {
+        listOf(
+            com.nuvio.app.core.ui.PosterZoomOverlayAction(
+                icon = Icons.Default.Block,
+                label = "Not interested",
+                onSelected = { ForkHome.notInterested(preview) },
+            ),
+        )
+    }
+

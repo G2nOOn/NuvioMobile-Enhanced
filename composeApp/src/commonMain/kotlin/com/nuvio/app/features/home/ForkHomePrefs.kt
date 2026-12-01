@@ -1,0 +1,202 @@
+package com.nuvio.app.features.home
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.nuvio.app.core.ui.smooth.SmoothnessPlatform
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/*
+ * Fork: the choices on Settings > Layout > Performance > Customise Home.
+ * Kept on the phone (NSUserDefaults "fork_home_prefs_v1"). Debug lines: tag "TmdbHome".
+ */
+
+@Serializable
+internal data class ForkHomePrefs(
+    /** Rows sorted by your taste (genre rows follow what you watch). Off: your own order. */
+    val autoOrder: Boolean = true,
+    val order: List<String> = emptyList(),
+    val hiddenRows: Set<String> = emptySet(),
+    /** History titles that should not shape your recommendations (e.g. Ghosts). */
+    val seedsOff: Set<String> = emptySet(),
+    /** "Not interested": id ("tmdb:123" or "tt123") to name. Hidden everywhere on Home. */
+    val blocked: Map<String, String> = emptyMap(),
+    val blockedGenres: Set<String> = emptySet(),
+    /** Language rows. null = your second audio language. */
+    val languages: List<String>? = null,
+    val refreshMinutes: Int = 30,
+    val serviceOrder: List<Int> = emptyList(),
+    val hiddenServices: Set<Int> = emptySet(),
+    val serviceRegions: Map<Int, String> = emptyMap(),
+    val servicePageOrder: List<String> = emptyList(),
+    val servicePageHidden: Set<String> = emptySet(),
+    val posterDefaultsApplied: Boolean = false,
+)
+
+internal object ForkHomePrefsStore {
+    private const val Key = "fork_home_prefs_v1"
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+
+    var prefs: ForkHomePrefs by mutableStateOf(load())
+        private set
+
+    fun update(transform: (ForkHomePrefs) -> ForkHomePrefs) {
+        val next = transform(prefs)
+        if (next == prefs) return
+        prefs = next
+        runCatching { SmoothnessPlatform.saveString(Key, json.encodeToString(ForkHomePrefs.serializer(), next)) }
+    }
+
+    private fun load(): ForkHomePrefs =
+        SmoothnessPlatform.loadString(Key)
+            ?.let { runCatching { json.decodeFromString<ForkHomePrefs>(it) }.getOrNull() }
+            ?: ForkHomePrefs()
+}
+
+// -------------------------------------------------------------------- Home rows
+
+internal data class ForkHomeSlot(val key: String, val label: String)
+
+/** Every kind of Home row, in the default order. Language rows count as one ("languages"). */
+internal val ForkHomeSlots = listOf(
+    ForkHomeSlot("top10", "Top 10 today"),
+    ForkHomeSlot("because_1", "Because you watched (latest)"),
+    ForkHomeSlot("picked", "Picked for you"),
+    ForkHomeSlot("movie_night", "Tonight's movie"),
+    ForkHomeSlot("series_week", "Series everyone's watching"),
+    ForkHomeSlot("services", "Streaming services"),
+    ForkHomeSlot("sitcoms", "Sitcoms to binge"),
+    ForkHomeSlot("because_2", "Because you watched (2nd)"),
+    ForkHomeSlot("crime_tv", "Crime and mystery series"),
+    ForkHomeSlot("cinemas", "New in cinemas"),
+    ForkHomeSlot("scifi_tv", "Sci-fi and mind-benders"),
+    ForkHomeSlot("languages", "Language rows"),
+    ForkHomeSlot("because_3", "Because you watched (3rd)"),
+    ForkHomeSlot("thrillers", "Edge-of-your-seat thrillers"),
+    ForkHomeSlot("anime", "Anime worth your time"),
+    ForkHomeSlot("drama_tv", "Gripping drama series"),
+    ForkHomeSlot("comedy_movies", "Feel-good comedies"),
+    ForkHomeSlot("action_movies", "Big action nights"),
+    ForkHomeSlot("horror", "Lights-off horror"),
+    ForkHomeSlot("greats", "All-time great series"),
+    ForkHomeSlot("soon", "Coming soon"),
+)
+
+internal fun forkHomeSlotOf(rowKey: String): String = if (rowKey.startsWith("lang_")) "languages" else rowKey
+
+/** The order shown in settings: your own order, with any new kinds of row added at the end. */
+internal fun ForkHomePrefs.effectiveSlotOrder(): List<String> {
+    val all = ForkHomeSlots.map { it.key }
+    return (order.filter { it in all } + all.filter { it !in order }).distinct()
+}
+
+// -------------------------------------------------------------------- genres to hide
+
+internal data class ForkGenreGroup(val key: String, val label: String, val ids: Set<Int>)
+
+internal val ForkGenreGroups = listOf(
+    ForkGenreGroup("horror", "Horror", setOf(27)),
+    ForkGenreGroup("anime", "Animation and anime", setOf(16)),
+    ForkGenreGroup("reality", "Reality", setOf(10764)),
+    ForkGenreGroup("kids", "Kids", setOf(10762)),
+    ForkGenreGroup("family", "Family", setOf(10751)),
+    ForkGenreGroup("romance", "Romance", setOf(10749)),
+    ForkGenreGroup("documentary", "Documentary", setOf(99)),
+    ForkGenreGroup("talk", "Talk and news", setOf(10767, 10763)),
+    ForkGenreGroup("soap", "Soap", setOf(10766)),
+    ForkGenreGroup("war", "War", setOf(10752, 10768)),
+    ForkGenreGroup("western", "Western", setOf(37)),
+    ForkGenreGroup("music", "Music", setOf(10402)),
+)
+
+internal fun ForkHomePrefs.blockedGenreIds(): Set<Int> =
+    ForkGenreGroups.filter { it.key in blockedGenres }.flatMap { it.ids }.toSet()
+
+// -------------------------------------------------------------------- languages
+
+internal data class ForkLanguage(val code: String, val name: String, val aliases: Set<String>)
+
+internal val ForkLanguages = listOf(
+    ForkLanguage("ta", "Tamil", setOf("ta", "tam", "tamil")),
+    ForkLanguage("te", "Telugu", setOf("te", "tel", "telugu")),
+    ForkLanguage("hi", "Hindi", setOf("hi", "hin", "hindi")),
+    ForkLanguage("ml", "Malayalam", setOf("ml", "mal", "malayalam")),
+    ForkLanguage("kn", "Kannada", setOf("kn", "kan", "kannada")),
+    ForkLanguage("ko", "Korean", setOf("ko", "kor", "korean")),
+    ForkLanguage("ja", "Japanese", setOf("ja", "jpn", "japanese")),
+    ForkLanguage("es", "Spanish", setOf("es", "spa", "spanish")),
+    ForkLanguage("fr", "French", setOf("fr", "fra", "fre", "french")),
+    ForkLanguage("de", "German", setOf("de", "deu", "ger", "german")),
+    ForkLanguage("it", "Italian", setOf("it", "ita", "italian")),
+    ForkLanguage("pt", "Portuguese", setOf("pt", "por", "portuguese")),
+    ForkLanguage("ar", "Arabic", setOf("ar", "ara", "arabic")),
+    ForkLanguage("zh", "Chinese", setOf("zh", "zho", "chi", "chinese")),
+    ForkLanguage("tr", "Turkish", setOf("tr", "tur", "turkish")),
+    ForkLanguage("th", "Thai", setOf("th", "tha", "thai")),
+)
+
+internal fun forkLanguageName(code: String): String = ForkLanguages.firstOrNull { it.code == code }?.name ?: code
+
+// -------------------------------------------------------------------- service pages
+
+/** One row on a streaming service page. `{s}` is replaced by the service name. */
+internal data class ForkServiceSection(val key: String, val label: String)
+
+internal val ForkServiceSections: List<ForkServiceSection> get() = listOf(
+    ForkServiceSection("trending", "Trending on {s}"),
+    ForkServiceSection("originals", "{s} originals"),
+    ForkServiceSection("new", "New on {s}"),
+    ForkServiceSection("top", "Top rated on {s}"),
+    ForkServiceSection("gems", "Hidden gems"),
+    ForkServiceSection("languages", "Your languages on {s}"),
+) + ForkServiceGenres.map { ForkServiceSection("g_${it.key}", it.label) }
+
+internal fun ForkHomePrefs.effectiveServiceSectionOrder(): List<String> {
+    val all = ForkServiceSections.map { it.key }
+    return (servicePageOrder.filter { it in all } + all.filter { it !in servicePageOrder }).distinct()
+}
+
+/** Genres for service pages and their filters. TMDB uses different ids for movies and series. */
+internal data class ForkServiceGenre(
+    val key: String,
+    val label: String,
+    val movie: String?,
+    val series: String?,
+    val language: String? = null,
+)
+
+internal val ForkServiceGenres: List<ForkServiceGenre> get() = ServiceGenreList
+
+private val ServiceGenreList = listOf(
+    ForkServiceGenre("comedy", "Comedy", "35", "35"),
+    ForkServiceGenre("crime", "Crime", "80", "80"),
+    ForkServiceGenre("drama", "Drama", "18", "18"),
+    ForkServiceGenre("scifi", "Sci-fi and fantasy", "878|14", "10765"),
+    ForkServiceGenre("action", "Action and adventure", "28|12", "10759"),
+    ForkServiceGenre("thriller", "Thriller and mystery", "53|9648", "9648"),
+    ForkServiceGenre("anime", "Anime", "16", "16", language = "ja"),
+    ForkServiceGenre("family", "Family", "10751", "10751"),
+    ForkServiceGenre("documentary", "Documentary", "99", "99"),
+    ForkServiceGenre("reality", "Reality", null, "10764"),
+    ForkServiceGenre("romance", "Romance", "10749", null),
+    ForkServiceGenre("horror", "Horror", "27", null),
+)
+
+/** TMDB TV network of each big service, for its "originals" row (made by the service, worldwide). */
+internal val ForkServiceNetworks = mapOf(
+    8 to 213, // Netflix
+    9 to 1024, 119 to 1024, // Prime Video
+    337 to 2739, // Disney+
+    350 to 2552, // Apple TV+
+    1899 to 3186, 384 to 3186, // Max / HBO Max
+    15 to 453, // Hulu
+    531 to 4330, // Paramount+
+    386 to 3353, 387 to 3353, // Peacock
+)
+
+internal val ForkRegions = listOf(
+    "US" to "United States", "GB" to "United Kingdom", "IN" to "India", "AU" to "Australia",
+    "CA" to "Canada", "IE" to "Ireland", "NZ" to "New Zealand", "SG" to "Singapore",
+    "MY" to "Malaysia", "AE" to "UAE", "DE" to "Germany", "FR" to "France",
+)

@@ -101,6 +101,7 @@ internal data class ForkHomeSnapshot(
     val builtAtMs: Long = 0L,
     val language: String = "",
     val seedKey: String = "",
+    val seeds: List<ForkHomeSeed> = emptyList(),
     val hero: List<ForkHomeTitle> = emptyList(),
     val rows: List<ForkHomeRow> = emptyList(),
 )
@@ -122,14 +123,13 @@ internal data class ForkHomeUi(
 )
 
 /** A title from your history that seeds the personal rows. */
+@Serializable
 internal data class ForkHomeSeed(val id: String, val type: String, val name: String)
 
 internal object ForkHome {
     private const val Tag = "TmdbHome"
     private const val EnabledKey = "fork_tmdb_home"
     private const val SnapshotKey = "fork_tmdb_home_snapshot_v1"
-    private const val MaxAgeWifiMs = 2L * 60 * 60 * 1000
-    private const val MaxAgeMobileMs = 6L * 60 * 60 * 1000
     private const val ImageBase = "https://image.tmdb.org/t/p/"
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
@@ -149,6 +149,41 @@ internal object ForkHome {
     private var snapshot: ForkHomeSnapshot = loadSnapshot()
     private val _state = MutableStateFlow(snapshot.toUi(loading = false))
     val state: StateFlow<ForkHomeUi> = _state.asStateFlow()
+
+    /** Your recent titles, for Settings > Customise Home. */
+    var recentSeeds: List<ForkHomeSeed> by mutableStateOf(snapshot.seeds)
+        private set
+    var lastBuiltAtMs: Long by mutableStateOf(snapshot.builtAtMs)
+        private set
+    var rebuilding: Boolean by mutableStateOf(false)
+        private set
+
+    /** Every streaming service found (before your choices), for settings. */
+    val allServices: List<ForkHomeService>
+        get() = snapshot.rows.firstOrNull { it.style == ForkHomeRowStyle.Services }?.services.orEmpty()
+
+    /** Re-applies your choices (hidden rows, order, not interested...) without downloading anything. */
+    fun refreshUi() {
+        _state.value = snapshot.toUi(loading = _state.value.loading)
+    }
+
+    fun updatePrefs(rebuild: Boolean = false, transform: (ForkHomePrefs) -> ForkHomePrefs) {
+        ForkHomePrefsStore.update(transform)
+        refreshUi()
+        if (rebuild) ensureFresh(recentSeeds, force = true)
+    }
+
+    /** "Not interested" from the poster menu: hidden on Home, and it no longer shapes your picks. */
+    fun notInterested(meta: MetaPreview) {
+        val ids = listOfNotNull(meta.id, DetailsWarmup.savedImdbId(meta.type, meta.id))
+        log("not interested: ${meta.name} (${ids.joinToString()})")
+        updatePrefs(rebuild = recentSeeds.any { it.id in ids }) { prefs ->
+            prefs.copy(
+                blocked = prefs.blocked + ids.associateWith { meta.name },
+                seedsOff = prefs.seedsOff + ids,
+            )
+        }
+    }
 
     fun updateEnabled(value: Boolean) {
         enabled = value
@@ -178,20 +213,51 @@ internal object ForkHome {
                 seeds[id] = ForkHomeSeed(id = id, type = item.type, name = item.name)
             }
         }
-        return seeds.values.filter { it.name.isNotBlank() }.take(8)
+        return seeds.values.filter { it.name.isNotBlank() }.take(12)
     }
 
-    private fun seedKey(seeds: List<ForkHomeSeed>): String = seeds.take(3).joinToString("|") { it.id }
+    private fun usableSeeds(seeds: List<ForkHomeSeed>): List<ForkHomeSeed> {
+        val prefs = ForkHomePrefsStore.prefs
+        return seeds.filter { it.id !in prefs.seedsOff && it.id !in prefs.blocked }.take(6)
+    }
+
+    private fun seedKey(seeds: List<ForkHomeSeed>, languages: List<String>): String =
+        usableSeeds(seeds).take(3).joinToString("|") { it.id } + "#" + languages.joinToString(",")
+
+    private fun languages(): List<String> =
+        ForkHomePrefsStore.prefs.languages ?: listOfNotNull(secondLanguage())
+
+    fun currentLanguages(): List<String> = languages()
+
+    /** Once: Continue Watching as posters too (the owner prefers posters to wide cards). */
+    fun applyPosterDefaultsOnce() {
+        if (ForkHomePrefsStore.prefs.posterDefaultsApplied) return
+        ForkHomePrefsStore.update { it.copy(posterDefaultsApplied = true) }
+        com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository.setStyle(
+            com.nuvio.app.features.watchprogress.ContinueWatchingSectionStyle.Poster,
+        )
+        log("Continue Watching set to posters (once)")
+    }
+
+    /** How old the saved Home may get: your choice on Wi-Fi, double that on mobile data (max 6 h). */
+    private fun maxAgeMs(): Long {
+        val minutes = ForkHomePrefsStore.prefs.refreshMinutes.coerceIn(15, 360).toLong()
+        val onWifi = DownloadNetworkGuard.transportState.value
+        val factor = if (onWifi || !com.nuvio.app.core.ui.smooth.SmoothnessMode.mobileEssentialsOnly) 1 else 2
+        return (minutes * factor).coerceAtMost(360) * 60_000
+    }
 
     // ---------------------------------------------------------------- refresh
 
     /** Called by Home. Rebuilds only when the saved Home is old, or your recent titles changed. */
     fun ensureFresh(seeds: List<ForkHomeSeed>, force: Boolean = false) {
         if (!enabled) return
+        if (seeds.isNotEmpty()) recentSeeds = seeds
         val language = currentLanguage()
-        val key = seedKey(seeds)
+        val languages = languages()
+        val key = seedKey(seeds, languages)
         val ageMs = nowMs() - snapshot.builtAtMs
-        val maxAge = if (DownloadNetworkGuard.transportState.value) MaxAgeWifiMs else MaxAgeMobileMs
+        val maxAge = maxAgeMs()
         val seedsChanged = key != snapshot.seedKey && !(seeds.isEmpty() && snapshot.seedKey.isNotEmpty())
         val needed = force || snapshot.rows.isEmpty() || ageMs > maxAge || seedsChanged ||
             language != snapshot.language
@@ -210,14 +276,17 @@ internal object ForkHome {
             },
         )
         if (snapshot.rows.isEmpty()) _state.value = _state.value.copy(loading = true)
+        rebuilding = true
         buildJob = scope.launch {
             val started = nowMs()
-            val built = runCatching { build(seeds, language) }
+            val built = runCatching { build(seeds, language, languages) }
                 .onFailure { log("rebuild failed: ${it.message}") }
                 .getOrNull()
+            rebuilding = false
             if (built != null && built.rows.isNotEmpty()) {
                 snapshot = built
                 saveSnapshot(built)
+                lastBuiltAtMs = built.builtAtMs
                 _state.value = built.toUi(loading = false)
                 log("rebuilt in ${nowMs() - started} ms: ${built.rows.size} rows, ${built.hero.size} hero")
             } else {
@@ -257,7 +326,7 @@ internal object ForkHome {
         log("open service ${service.name} (${service.id}, ${service.region})")
         openRoute?.invoke(
             EntityBrowseRoute(
-                entityKind = ForkProviderPage.Kind,
+                entityKind = ForkPages.Service,
                 entityId = service.id,
                 entityName = service.name,
                 sourceType = service.region,
@@ -265,9 +334,36 @@ internal object ForkHome {
         )
     }
 
+    /** "See all" on a service page row: a full grid with filters. */
+    fun openServiceGrid(title: String, query: ForkServiceQuery) {
+        log("open grid $title")
+        openRoute?.invoke(
+            EntityBrowseRoute(
+                entityKind = ForkPages.ServiceGrid,
+                entityId = query.providerId,
+                entityName = title,
+                sourceType = json.encodeToString(ForkServiceQuery.serializer(), query),
+            ),
+        )
+    }
+
+    fun openSettings() {
+        openRoute?.invoke(
+            EntityBrowseRoute(entityKind = ForkPages.Settings, entityId = 0, entityName = "Customise Home"),
+        )
+    }
+
+    fun decodeQuery(raw: String): ForkServiceQuery? =
+        runCatching { json.decodeFromString<ForkServiceQuery>(raw) }.getOrNull()
+
     // ---------------------------------------------------------------- build
 
-    private suspend fun build(seeds: List<ForkHomeSeed>, language: String): ForkHomeSnapshot = coroutineScope {
+    private suspend fun build(
+        allSeeds: List<ForkHomeSeed>,
+        language: String,
+        languages: List<String>,
+    ): ForkHomeSnapshot = coroutineScope {
+        val seeds = usableSeeds(allSeeds)
         val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
         val today = now.date.toString()
         val dailyPage = (now.date.dayOfYear % 4) + 1
@@ -295,12 +391,11 @@ internal object ForkHome {
             )
         }
         val genreLists = GenreRows.map { spec -> spec to async { list(spec.endpoint, language, spec.type, spec.query) } }
-        val second = secondLanguage()
-        val languageRow = second?.let { (code, name) ->
+        val languageRows = languages.map { code ->
             async {
                 ForkHomeRow(
                     key = "lang_$code",
-                    title = "$name hits",
+                    title = "${forkLanguageName(code)} hits",
                     titles = list(
                         "discover/movie",
                         language,
@@ -333,9 +428,9 @@ internal object ForkHome {
         val seedIds = resolvedSeeds.map { it.second }.toSet()
         fun ForkHomeTitle.notSeed() = tmdbId !in seedIds
 
-        val because = resolvedSeeds.filter { it.third.size >= 6 }.take(3).map { (seed, _, recs) ->
+        val because = resolvedSeeds.filter { it.third.size >= 6 }.take(3).mapIndexed { index, (seed, _, recs) ->
             ForkHomeRow(
-                key = "because_${seed.id}",
+                key = "because_${index + 1}",
                 title = "Because you watched ${seed.name}",
                 titles = recs.filter { it.notSeed() },
                 seedId = seed.id,
@@ -407,7 +502,7 @@ internal object ForkHome {
             genreRows.getOrNull(1)?.let { add(it) }
             add(ForkHomeRow(key = "cinemas", title = "New in cinemas", titles = nowPlaying.await()))
             genreRows.getOrNull(2)?.let { add(it) }
-            languageRow?.await()?.let { add(it) }
+            languageRows.forEach { add(it.await()) }
             because.getOrNull(2)?.let { add(it) }
             genreRows.getOrNull(3)?.let { add(it) }
             if (!weekendEvening) add(movieNightRow)
@@ -441,40 +536,60 @@ internal object ForkHome {
         ForkHomeSnapshot(
             builtAtMs = nowMs(),
             language = language,
-            seedKey = seedKey(seeds),
+            seedKey = seedKey(allSeeds, languages),
+            seeds = allSeeds,
             hero = hero,
             rows = rows,
         )
     }
 
-    // ---------------------------------------------------------------- service page
+    // ---------------------------------------------------------------- service pages
 
-    /** Rows for a streaming service page: what's on it, worldwide (its best-covered country). */
-    suspend fun serviceRails(providerId: Int, region: String): List<Pair<String, List<MetaPreview>>> = coroutineScope {
+    private val pageCache = LinkedHashMap<String, Pair<Long, Pair<List<ForkHomeTitle>, Int>>>()
+    private val pageCacheLimit = 120
+    private const val PageCacheMs = 30L * 60 * 1000
+
+    /**
+     * One page of a service row or grid. "all" asks for series and movies and mixes them.
+     * Returns the titles and whether there are more pages.
+     */
+    suspend fun discover(query: ForkServiceQuery, page: Int = 1): Pair<List<MetaPreview>, Boolean> = coroutineScope {
         val language = currentLanguage()
-        val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
-        fun q(vararg extra: Pair<String, String>) = mapOf(
-            "with_watch_providers" to providerId.toString(),
-            "watch_region" to region,
-            "with_watch_monetization_types" to "flatrate|free|ads",
-        ) + extra
-        val specs = listOf(
-            Triple("Popular series", "series", q("sort_by" to "popularity.desc")),
-            Triple("Popular movies", "movie", q("sort_by" to "popularity.desc")),
-            Triple("New series", "series", q("sort_by" to "first_air_date.desc", "first_air_date.lte" to now, "vote_count.gte" to "10")),
-            Triple("New movies", "movie", q("sort_by" to "primary_release_date.desc", "primary_release_date.lte" to now, "vote_count.gte" to "10")),
-            Triple("Top rated series", "series", q("sort_by" to "vote_average.desc", "vote_count.gte" to "400")),
-            Triple("Top rated movies", "movie", q("sort_by" to "vote_average.desc", "vote_count.gte" to "1000")),
-        )
-        val started = nowMs()
-        val rails = specs.map { (title, type, query) ->
+        val types = when (query.type) {
+            "series" -> listOf("series")
+            "movie" -> listOf("movie")
+            else -> listOf("series", "movie")
+        }
+        val results = types.mapNotNull { type ->
+            val params = query.params(type) ?: return@mapNotNull null
             async {
                 val endpoint = if (type == "series") "discover/tv" else "discover/movie"
-                title to list(endpoint, language, forcedType = type, query = query).map { it.toMeta(heroImages = false) }
+                cachedPage(endpoint, language, type, params + ("page" to page.toString()))
             }
-        }.awaitAll().filter { it.second.isNotEmpty() }
-        log("service page $providerId ($region): ${rails.size} rows in ${nowMs() - started} ms")
-        rails
+        }.awaitAll()
+        val mixed = buildList {
+            val longest = results.maxOfOrNull { it.first.size } ?: 0
+            for (i in 0 until longest) results.forEach { (titles, _) -> titles.getOrNull(i)?.let { add(it) } }
+        }
+        val blocked = ForkHomePrefsStore.prefs.let { prefs -> prefs.blocked.keys to prefs.blockedGenreIds() }
+        val visible = mixed.filter { it.visible(blocked.first, blocked.second) }.map { it.toMeta(heroImages = false) }
+        visible to results.any { (_, pages) -> page < pages }
+    }
+
+    private suspend fun cachedPage(
+        endpoint: String,
+        language: String,
+        type: String,
+        query: Map<String, String>,
+    ): Pair<List<ForkHomeTitle>, Int> {
+        val key = endpoint + query.entries.sortedBy { it.key }.joinToString("&") + language
+        pageCache[key]?.let { (at, value) -> if (nowMs() - at < PageCacheMs) return value }
+        val value = listPage(endpoint, language, forcedType = type, query = query)
+        if (value.first.isNotEmpty()) {
+            pageCache[key] = nowMs() to value
+            while (pageCache.size > pageCacheLimit) pageCache.remove(pageCache.keys.first())
+        }
+        return value
     }
 
     // ---------------------------------------------------------------- TMDB
@@ -484,15 +599,22 @@ internal object ForkHome {
         language: String,
         forcedType: String? = null,
         query: Map<String, String> = emptyMap(),
-    ): List<ForkHomeTitle> {
-        val apiKey = TmdbSettingsRepository.effectiveApiKey().takeIf(String::isNotBlank) ?: return emptyList()
+    ): List<ForkHomeTitle> = listPage(endpoint, language, forcedType, query).first
+
+    private suspend fun listPage(
+        endpoint: String,
+        language: String,
+        forcedType: String? = null,
+        query: Map<String, String> = emptyMap(),
+    ): Pair<List<ForkHomeTitle>, Int> {
+        val apiKey = TmdbSettingsRepository.effectiveApiKey().takeIf(String::isNotBlank) ?: return emptyList<ForkHomeTitle>() to 0
         val url = buildTmdbUrl(endpoint, apiKey, mapOf("language" to language) + query)
         val page = limit.withPermit {
             runCatching { json.decodeFromString<TmdbPage>(httpGetText(url)) }
                 .onFailure { log("$endpoint failed: ${it.message}") }
                 .getOrNull()
-        } ?: return emptyList()
-        return page.results.mapNotNull { it.toTitle(forcedType) }
+        } ?: return emptyList<ForkHomeTitle>() to 0
+        return page.results.mapNotNull { it.toTitle(forcedType) } to page.totalPages
     }
 
     private suspend fun services(): List<ForkHomeService> {
@@ -547,14 +669,13 @@ internal object ForkHome {
     private fun currentLanguage(): String = normalizeTmdbLanguage(TmdbSettingsRepository.snapshot().language)
 
     /** Your second audio language (e.g. Tamil), if it isn't English. */
-    private fun secondLanguage(): Pair<String, String>? {
+    private fun secondLanguage(): String? {
         PlayerSettingsRepository.ensureLoaded()
         val settings = PlayerSettingsRepository.uiState.value
         return listOfNotNull(settings.secondaryPreferredAudioLanguage, settings.preferredAudioLanguage)
             .asSequence()
-            .mapNotNull { raw -> LanguageNames.entries.firstOrNull { (codes, _) -> raw.trim().lowercase() in codes } }
-            .map { (codes, name) -> codes.first() to name }
-            .firstOrNull { it.first != "en" }
+            .mapNotNull { raw -> ForkLanguages.firstOrNull { raw.trim().lowercase() in it.aliases }?.code }
+            .firstOrNull()
     }
 
     private fun nowMs(): Long = Clock.System.now().toEpochMilliseconds()
@@ -568,41 +689,72 @@ internal object ForkHome {
         runCatching { SmoothnessPlatform.saveString(SnapshotKey, json.encodeToString(ForkHomeSnapshot.serializer(), value)) }
     }
 
-    private fun ForkHomeSnapshot.toUi(loading: Boolean): ForkHomeUi = ForkHomeUi(
-        loading = loading,
-        hero = hero.map { it.toMeta(heroImages = true) },
-        rows = rows.map { row ->
-            val items = row.titles.map { it.toMeta(heroImages = false) }
-            val seeAll = row.seedId != null && row.seedType != null
-            ForkHomeRowUi(
-                key = row.key,
-                style = row.style,
-                section = HomeCatalogSection(
-                    key = "fork_${row.key}",
-                    title = row.title,
-                    subtitle = "",
-                    addonName = "TMDB",
-                    target = if (seeAll) {
-                        CatalogTarget.MoreLikeThis(
-                            itemId = row.seedId!!,
-                            itemType = row.seedType!!,
-                            source = MoreLikeThisSource.TMDB,
-                        )
-                    } else {
-                        CatalogTarget.Addon(
-                            manifestUrl = "fork://tmdb-home",
-                            contentType = items.firstOrNull()?.type ?: "movie",
-                            catalogId = row.key,
-                        )
-                    },
-                    items = items,
-                    hasMore = seeAll,
-                ),
-                services = row.services,
-                canSeeAll = seeAll,
-            )
-        },
-    )
+    private fun ForkHomeTitle.visible(blockedIds: Set<String>, blockedGenres: Set<Int>): Boolean =
+        "tmdb:$tmdbId" !in blockedIds && (imdbId == null || imdbId !in blockedIds) &&
+            genreIds.none { it in blockedGenres }
+
+    /** The saved Home with your choices applied: order, hidden rows, not interested, genres, services. */
+    private fun ForkHomeSnapshot.toUi(loading: Boolean): ForkHomeUi {
+        val prefs = ForkHomePrefsStore.prefs
+        val blockedIds = prefs.blocked.keys
+        val blockedGenres = prefs.blockedGenreIds()
+        val ordered = if (prefs.autoOrder) {
+            rows
+        } else {
+            val order = prefs.effectiveSlotOrder()
+            rows.withIndex()
+                .sortedWith(compareBy({ order.indexOf(forkHomeSlotOf(it.value.key)).let { i -> if (i < 0) 999 else i } }, { it.index }))
+                .map { it.value }
+        }
+        val uiRows = ordered
+            .filter { forkHomeSlotOf(it.key) !in prefs.hiddenRows }
+            .mapNotNull { row ->
+                if (row.style == ForkHomeRowStyle.Services) {
+                    val services = row.services
+                        .filter { it.id !in prefs.hiddenServices }
+                        .sortedBy { service -> prefs.serviceOrder.indexOf(service.id).let { if (it < 0) 999 else it } }
+                        .map { service -> prefs.serviceRegions[service.id]?.let { service.copy(region = it) } ?: service }
+                    return@mapNotNull if (services.isEmpty()) null else row.copy(services = services)
+                }
+                val titles = row.titles.filter { it.visible(blockedIds, blockedGenres) }
+                if (titles.size < 4) null else row.copy(titles = if (row.style == ForkHomeRowStyle.Top10) titles.take(10) else titles)
+            }
+        return ForkHomeUi(
+            loading = loading,
+            hero = hero.filter { it.visible(blockedIds, blockedGenres) }.map { it.toMeta(heroImages = true) },
+            rows = uiRows.map { row ->
+                val items = row.titles.map { it.toMeta(heroImages = false) }
+                val seeAll = row.seedId != null && row.seedType != null
+                ForkHomeRowUi(
+                    key = row.key,
+                    style = row.style,
+                    section = HomeCatalogSection(
+                        key = "fork_${row.key}",
+                        title = row.title,
+                        subtitle = "",
+                        addonName = "TMDB",
+                        target = if (seeAll) {
+                            CatalogTarget.MoreLikeThis(
+                                itemId = row.seedId!!,
+                                itemType = row.seedType!!,
+                                source = MoreLikeThisSource.TMDB,
+                            )
+                        } else {
+                            CatalogTarget.Addon(
+                                manifestUrl = "fork://tmdb-home",
+                                contentType = items.firstOrNull()?.type ?: "movie",
+                                catalogId = row.key,
+                            )
+                        },
+                        items = items,
+                        hasMore = seeAll,
+                    ),
+                    services = row.services,
+                    canSeeAll = seeAll,
+                )
+            },
+        )
+    }
 
     private fun ForkHomeTitle.toMeta(heroImages: Boolean): MetaPreview = MetaPreview(
         id = imdbId ?: "tmdb:$tmdbId",
@@ -651,10 +803,79 @@ internal object ForkHome {
     private fun String.normalType(): String = if (isSeries()) "series" else "movie"
 }
 
-/** The streaming service page (opened from Home), carried on the TMDB browse route. */
-internal object ForkProviderPage {
-    const val Kind = "fork_provider"
+/** The fork's own pages, carried on the TMDB browse route (no new route needed). */
+internal object ForkPages {
+    const val Service = "fork_provider"
+    const val ServiceGrid = "fork_service_grid"
+    const val Settings = "fork_home_settings"
 }
+
+/** A streaming service row or grid: what to ask TMDB for. */
+@Serializable
+internal data class ForkServiceQuery(
+    val providerId: Int,
+    val region: String,
+    val type: String = "all", // "all", "series" or "movie"
+    val sort: String = "popular", // "popular", "newest" or "top"
+    val genre: String? = null, // a ForkServiceGenre key
+    val language: String? = null,
+    val minRating: Int? = null,
+    val yearFrom: Int? = null,
+    val yearTo: Int? = null,
+    val gems: Boolean = false,
+    val originals: Boolean = false,
+) {
+    /** TMDB discover parameters for "series" or "movie", or null when this query can't apply. */
+    fun params(type: String): Map<String, String>? {
+        val isTv = type == "series"
+        val p = linkedMapOf<String, String>()
+        if (originals) {
+            val network = ForkServiceNetworks[providerId] ?: return null
+            if (!isTv) return null
+            p["with_networks"] = network.toString()
+        } else {
+            p["with_watch_providers"] = providerId.toString()
+            p["watch_region"] = region
+            p["with_watch_monetization_types"] = "flatrate|free|ads"
+        }
+        val dateField = if (isTv) "first_air_date" else "primary_release_date"
+        var minVotes = 0
+        when {
+            gems -> {
+                p["sort_by"] = "vote_average.desc"
+                p["vote_average.gte"] = "7.5"
+                p["vote_count.lte"] = "600"
+                minVotes = 40
+            }
+            sort == "newest" -> {
+                p["sort_by"] = "$dateField.desc"
+                p["$dateField.lte"] = todayIso()
+                minVotes = 5
+            }
+            sort == "top" -> {
+                p["sort_by"] = "vote_average.desc"
+                minVotes = if (isTv) 200 else 500
+            }
+            else -> p["sort_by"] = "popularity.desc"
+        }
+        genre?.let { key ->
+            val g = ForkServiceGenres.firstOrNull { it.key == key } ?: return null
+            p["with_genres"] = (if (isTv) g.series else g.movie) ?: return null
+            g.language?.let { p["with_original_language"] = it }
+        }
+        language?.let { p["with_original_language"] = it }
+        minRating?.let {
+            p["vote_average.gte"] = it.toString()
+            minVotes = maxOf(minVotes, 50)
+        }
+        yearFrom?.let { p["$dateField.gte"] = "$it-01-01" }
+        yearTo?.let { p["$dateField.lte"] = "$it-12-31" }
+        if (minVotes > 0) p["vote_count.gte"] = minVotes.toString()
+        return p
+    }
+}
+
+private fun todayIso(): String = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
 
 // -------------------------------------------------------------------- row specs
 
@@ -708,24 +929,6 @@ private val GenreNames = mapOf(
     10766 to "Soap", 10767 to "Talk", 10768 to "War",
 )
 
-private val LanguageNames = mapOf(
-    listOf("ta", "tam", "tamil") to "Tamil",
-    listOf("te", "tel", "telugu") to "Telugu",
-    listOf("hi", "hin", "hindi") to "Hindi",
-    listOf("ml", "mal", "malayalam") to "Malayalam",
-    listOf("kn", "kan", "kannada") to "Kannada",
-    listOf("ko", "kor", "korean") to "Korean",
-    listOf("ja", "jpn", "japanese") to "Japanese",
-    listOf("es", "spa", "spanish") to "Spanish",
-    listOf("fr", "fra", "fre", "french") to "French",
-    listOf("de", "deu", "ger", "german") to "German",
-    listOf("it", "ita", "italian") to "Italian",
-    listOf("pt", "por", "portuguese") to "Portuguese",
-    listOf("ar", "ara", "arabic") to "Arabic",
-    listOf("zh", "zho", "chi", "chinese") to "Chinese",
-    listOf("en", "eng", "english") to "English",
-)
-
 /** Variants that would show a service twice, and shops that only rent or sell. */
 private val ServiceDenyWords = listOf("with ads", "channel", "kids", "amazon video", "free with")
 private val ServiceStores = setOf(
@@ -739,7 +942,10 @@ private val RegionPreference = listOf("US", "GB", "IN", "CA", "AU", "IE", "NZ", 
 // -------------------------------------------------------------------- TMDB json
 
 @Serializable
-private data class TmdbPage(val results: List<TmdbItem> = emptyList())
+private data class TmdbPage(
+    val results: List<TmdbItem> = emptyList(),
+    @SerialName("total_pages") val totalPages: Int = 1,
+)
 
 @Serializable
 private data class TmdbItem(

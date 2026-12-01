@@ -2266,7 +2266,7 @@ internal fun MainAppContent(
                                     }
                                 },
                             ),
-                        ),
+                        ) + com.nuvio.app.features.home.forkPosterActions(preview), // Fork: Not interested
                         backdrop = posterOverlayBackdrop,
                         onDismissed = {
                             selectedPosterActionTarget = null

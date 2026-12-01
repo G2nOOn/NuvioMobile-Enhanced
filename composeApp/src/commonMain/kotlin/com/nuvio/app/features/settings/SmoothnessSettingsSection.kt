@@ -66,6 +66,14 @@ internal fun LazyListScope.smoothnessSettingsContent(isTablet: Boolean) {
                     isTablet = isTablet,
                     onCheckedChange = com.nuvio.app.features.home.ForkHome::updateEnabled,
                 )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsNavigationRow(
+                    title = "Customise Home",
+                    description = "Rows and their order, shows that shape your picks, not interested, " +
+                        "genres, languages, streaming services and their pages, how often it updates.",
+                    isTablet = isTablet,
+                    onClick = com.nuvio.app.features.home.ForkHome::openSettings,
+                )
             }
         }
     }

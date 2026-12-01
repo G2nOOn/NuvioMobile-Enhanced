@@ -56,6 +56,16 @@ internal fun LazyListScope.smoothnessSettingsContent(isTablet: Boolean) {
                     isTablet = isTablet,
                     onCheckedChange = SmoothnessMode::updatePosterDetails,
                 )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = "For You Home",
+                    description = "Home is built from what you watch: Top 10, Because you watched, picks " +
+                        "for you, your favourite genres and every streaming service. Off: your addon and " +
+                        "collection rows.",
+                    checked = com.nuvio.app.features.home.ForkHome.enabled,
+                    isTablet = isTablet,
+                    onCheckedChange = com.nuvio.app.features.home.ForkHome::updateEnabled,
+                )
             }
         }
     }

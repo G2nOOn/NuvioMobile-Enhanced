@@ -194,6 +194,18 @@ internal fun EntityDestination(
     navController: NuvioNavigator,
 ) {
     val onBack = rememberGuardedPopBackStack(navController, route)
+    // Fork: streaming service pages from the "For You" Home ride on this route.
+    if (route.entityKind == com.nuvio.app.features.home.ForkProviderPage.Kind) {
+        com.nuvio.app.features.home.ForkProviderScreen(
+            providerId = route.entityId,
+            name = route.entityName,
+            region = route.sourceType,
+            onBack = onBack,
+            onOpenMeta = rememberOpenMeta(navController),
+            modifier = Modifier.fillMaxSize(),
+        )
+        return
+    }
     TmdbEntityBrowseScreen(
         entityKind = TmdbEntityKind.fromRouteValue(route.entityKind),
         entityId = route.entityId,

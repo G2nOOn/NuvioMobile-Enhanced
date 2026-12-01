@@ -264,6 +264,9 @@ internal fun MainAppContent(
                 onLocalPop = if (posterNavigationEnabled) posterNavigation::clear else null,
             )
         }
+        androidx.compose.runtime.SideEffect { // Fork: lets Home open streaming service pages
+            com.nuvio.app.features.home.ForkHome.openRoute = { navController.navigate(it) }
+        }
         val appUpdaterController = rememberAppUpdaterController()
         if (ownsAppRuntime) {
             remember {
@@ -444,6 +447,8 @@ internal fun MainAppContent(
                     buildHomeCatalogDefinitions(enabledAddons)
                 }
                 HomeCatalogSettingsRepository.syncCatalogs(enabledAddons, definitions)
+                // Fork: with "For You" Home on, the addon rows aren't shown, so don't download them.
+                if (com.nuvio.app.features.home.ForkHome.enabled) return@collectLatest
                 HomeRepository.refresh(enabledAddons, definitions = definitions)
             }
     }

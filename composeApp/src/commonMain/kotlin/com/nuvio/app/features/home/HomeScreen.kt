@@ -154,7 +154,9 @@ fun HomeScreen(
     val addonSignals by AddonRepository.uiState.collectMappedAsState { state ->
         state.addons.enabledAddons().toHomeAddonSignals()
     }
-    val homeUiState by HomeRepository.uiState.collectAsStateWithLifecycle()
+    val addonHomeUiState by HomeRepository.uiState.collectAsStateWithLifecycle()
+    val forkHomeUi by ForkHome.state.collectAsStateWithLifecycle() // Fork: "For You" Home
+    val homeUiState = addonHomeUiState.withForkHome(forkHomeUi)
     HomeHeroMetaLoadEffect(homeUiState.heroItems)
     val homeSettingsUiState by remember {
         HomeCatalogSettingsRepository.snapshot()
@@ -176,6 +178,7 @@ fun HomeScreen(
     val watchedUiState by WatchedRepository.uiState.collectAsStateWithLifecycle()
     val fullyWatchedSeriesKeys by WatchedRepository.fullyWatchedSeriesKeys.collectAsStateWithLifecycle()
     val watchProgressUiState by WatchProgressRepository.uiState.collectAsStateWithLifecycle()
+    ForkHomeRefreshEffect(watchProgressUiState.entries, watchedUiState.items) // Fork
     val effectiveWatchProgressSource = watchProgressUiState.source
     val cloudLibraryUiState by CloudLibraryRepository.uiState.collectAsStateWithLifecycle()
     val networkStatusUiState by NetworkStatusRepository.uiState.collectAsStateWithLifecycle()
@@ -1107,7 +1110,7 @@ fun HomeScreen(
                         }
                     }
 
-                    !hasActiveAddons && !hasServerLibraries && !hasRenderableCollectionRows -> {
+                    !ForkHome.enabled && !hasActiveAddons && !hasServerLibraries && !hasRenderableCollectionRows -> {
                         homeContinueWatchingSections(
                             preferences = continueWatchingPreferences,
                             continueWatchingItems = continueWatchingItems,
@@ -1213,7 +1216,16 @@ fun HomeScreen(
                         disintegrationRequest = continueWatchingDisintegrationRequest,
                         )
 
-                        keyedEnabledHomeItems.forEach { keyedSettingsItem ->
+                        // Fork: "For You" rows replace the addon and collection rows (ForkHomeRows.kt).
+                        if (ForkHome.enabled) forkHomeRows(
+                            rows = forkHomeUi.rows,
+                            sectionPadding = homeSectionPadding,
+                            watchedKeys = watchedUiState.watchedKeys,
+                            fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                            onPosterClick = onPosterClick,
+                            onPosterLongClick = onPosterLongClick,
+                            onCatalogClick = onCatalogClick,
+                        ) else keyedEnabledHomeItems.forEach { keyedSettingsItem ->
                             val settingsItem = keyedSettingsItem.value
                             if (settingsItem.isCollection) {
                                 val collection = collectionsMap[settingsItem.key]

@@ -94,7 +94,7 @@ final class PosterFlightAnimator {
         window.addSubview(container)
         overlay = container
 
-        PosterFlight.shared.setPagePosterHidden(hidden: true)
+        PosterFlight.shared.hidePagePoster(hidden: true)
         let wrapper = RouteWrapper(route: route)
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -120,7 +120,7 @@ final class PosterFlightAnimator {
         }
         glide.addCompletion { [weak self] _ in
             // The page's poster takes over, then the flying copy goes away a frame later.
-            PosterFlight.shared.setPagePosterHidden(hidden: false)
+            PosterFlight.shared.hidePagePoster(hidden: false)
             UIView.animate(withDuration: 0.10, delay: 0.03, options: [], animations: {
                 holder.alpha = 0
             }, completion: { _ in
@@ -200,7 +200,7 @@ final class PosterFlightAnimator {
         overlay = container
 
         // The card stays empty until the poster is back in it.
-        PosterFlight.shared.setHiddenCard(imageUrl: flight.cardImageURL)
+        PosterFlight.shared.hideCard(imageUrl: flight.cardImageURL)
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -223,7 +223,7 @@ final class PosterFlightAnimator {
             holder.subviews.first?.layer.cornerRadius = flight.cardCorner
         }
         glide.addCompletion { [weak self] _ in
-            PosterFlight.shared.setHiddenCard(imageUrl: nil)
+            PosterFlight.shared.hideCard(imageUrl: nil)
             UIView.animate(withDuration: 0.10, delay: 0.03, options: [], animations: {
                 holder.alpha = 0
             }, completion: { _ in
@@ -263,8 +263,8 @@ final class PosterFlightAnimator {
     private func removeOverlayLater(_ container: UIView) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard container.superview != nil else { return }
-            PosterFlight.shared.setPagePosterHidden(hidden: false)
-            PosterFlight.shared.setHiddenCard(imageUrl: nil)
+            PosterFlight.shared.hidePagePoster(hidden: false)
+            PosterFlight.shared.hideCard(imageUrl: nil)
             container.removeFromSuperview()
             if self?.overlay === container { self?.overlay = nil }
             self?.log("safety: removed a glide overlay that was still on screen")

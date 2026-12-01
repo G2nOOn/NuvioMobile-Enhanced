@@ -78,11 +78,11 @@ object PosterFlight {
     internal var hiddenCardImageUrl by mutableStateOf<String?>(null)
         private set
 
-    fun setPagePosterHidden(hidden: Boolean) {
+    fun hidePagePoster(hidden: Boolean) {
         pagePosterHidden = hidden
     }
 
-    fun setHiddenCard(imageUrl: String?) {
+    fun hideCard(imageUrl: String?) {
         hiddenCardImageUrl = imageUrl
     }
 

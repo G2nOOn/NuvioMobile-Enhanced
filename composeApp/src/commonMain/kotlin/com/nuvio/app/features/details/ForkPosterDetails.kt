@@ -360,6 +360,8 @@ private fun ForkPosterTop(
                 modifier = Modifier
                     .width(posterWidth)
                     .aspectRatio(2f / 3f)
+                    // Hidden while the tapped poster glides here (PosterFlight.swift).
+                    .graphicsLayer { alpha = if (PosterFlight.pagePosterHidden) 0f else 1f }
                     .onGloballyPositioned { coordinates ->
                         // Where the poster is on screen, for the glide back to the card.
                         val position = coordinates.positionInRoot()

@@ -94,6 +94,10 @@ internal fun Modifier.posterCardClickable(
     val canLongPress = onLongClick != null
     val posterModifier = Modifier
         .drawWithContent {
+            // Fork: hidden while the poster glides back into this card (PosterFlight.swift).
+            if (zoomImageUrl != null && com.nuvio.app.features.details.PosterFlight.hiddenCardImageUrl == zoomImageUrl) {
+                return@drawWithContent
+            }
             // Fork: in Smoothness mode, only record the hidden copy used by the long-press zoom
             // while the card is pressed (a long press always starts as a press), not every frame.
             if (SmoothnessMode.active && !pressed && !source.isLifted && !(canLongPress && onPosterClickAnchor != null)) {
@@ -133,7 +137,7 @@ internal fun Modifier.posterCardClickable(
                 if (onClick != null) {
                     DetailsWarmup.onPosterTapped(zoomImageUrl, zoomFallbackImageUrl) // Fork
                     source.bounds?.let { // Fork: poster glide to the details page (iPhone)
-                        com.nuvio.app.features.details.PosterFlight.prepare(it, posterFlightEnv, zoomCornerRadius)
+                        com.nuvio.app.features.details.PosterFlight.prepare(it, posterFlightEnv, zoomCornerRadius, zoomImageUrl)
                     }
                     source.bounds?.let { bounds ->
                         onPosterClickAnchor?.invoke(

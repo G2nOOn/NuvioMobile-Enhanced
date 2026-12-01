@@ -1,6 +1,9 @@
 package com.nuvio.app.features.details
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -27,6 +30,8 @@ class PosterFlightPlan(
     val targetWidth: Double,
     val targetHeight: Double,
     val targetCorner: Double,
+    /** The tapped card's picture, so the card can be hidden while the poster flies back into it. */
+    val cardImageUrl: String,
 )
 
 /** A rectangle in screen points. */
@@ -65,7 +70,23 @@ object PosterFlight {
     }
 
     /** Called on a poster tap with the card's bounds (pixels, in the screen's coordinates). */
-    internal fun prepare(cardPx: Rect, env: PosterFlightEnv, cardCorner: Dp) {
+    /** While true the page's own poster isn't drawn (the flying copy is on its way there). */
+    internal var pagePosterHidden by mutableStateOf(false)
+        private set
+
+    /** The card whose picture isn't drawn while the poster flies back into it. */
+    internal var hiddenCardImageUrl by mutableStateOf<String?>(null)
+        private set
+
+    fun setPagePosterHidden(hidden: Boolean) {
+        pagePosterHidden = hidden
+    }
+
+    fun setHiddenCard(imageUrl: String?) {
+        hiddenCardImageUrl = imageUrl
+    }
+
+    internal fun prepare(cardPx: Rect, env: PosterFlightEnv, cardCorner: Dp, cardImageUrl: String?) {
         pending = null
         pendingAt = null
         if (!SmoothnessMode.posterDetails) return
@@ -76,6 +97,7 @@ object PosterFlight {
         when {
             env.screenWidthDp >= 600f -> log("tap: wide screen, normal slide")
             w <= 0f || h < w * 1.2f -> log("tap: not a poster-shaped card (${w.toInt()}x${h.toInt()}), normal slide")
+            cardImageUrl.isNullOrBlank() -> log("tap: card has no picture, normal slide")
             else -> {
                 // Same layout as ForkPosterTop: 52% of the width (160-240), 2:3, centred, below the bar.
                 val targetWidth = (env.screenWidthDp * 0.52f).coerceIn(160f, 240f)
@@ -90,6 +112,7 @@ object PosterFlight {
                     targetWidth = targetWidth.toDouble(),
                     targetHeight = (targetWidth * 1.5f).toDouble(),
                     targetCorner = 14.0,
+                    cardImageUrl = cardImageUrl,
                 )
                 pendingAt = TimeSource.Monotonic.markNow()
                 log("tap: card at ${w.toInt()}x${h.toInt()} (${(cardPx.left / d).toInt()}, ${(cardPx.top / d).toInt()}), glide planned")

@@ -4,10 +4,11 @@ import ComposeApp
 
 /// Fork: Vyse-style poster glide between a poster card and the details page.
 ///
-/// Opening: the screen and the tapped card are photographed and laid over the app, the page is
-/// pushed without the sideways slide, then the old screen fades away (sinking slightly) while the
-/// card's picture glides to where the page draws its poster. The page's own poster is under it
-/// when it lands, so the glide just fades out.
+/// Opening: the screen and the tapped card are photographed and laid over the app (the card's spot
+/// in the old screen is covered, so the poster isn't seen twice), the page is pushed without the
+/// sideways slide, then the old screen fades away (sinking slightly) while the card's picture
+/// glides (ease-in-out, like Flutter's Hero in Vyse) to where the page draws its poster. The
+/// page's own poster stays hidden until the glide lands, then takes over.
 ///
 /// Back button: the same in reverse (page fades, poster glides back into its card), through the
 /// page's `navigationItem.backAction`. The swipe back keeps the normal iOS slide.
@@ -24,13 +25,18 @@ final class PosterFlightAnimator {
         let cardCorner: CGFloat
         let target: CGRect
         let targetCorner: CGFloat
+        let cardImageURL: String
     }
 
     private var flights: [UUID: Flight] = [:]
     private var overlay: UIView?
 
-    private let openDuration: TimeInterval = 0.45
-    private let backDuration: TimeInterval = 0.40
+    private let openDuration: TimeInterval = 0.50
+    private let backDuration: TimeInterval = 0.42
+    /// Same feel as Material's fast-out-slow-in (Flutter Hero's default).
+    private let glideCurve = (CGPoint(x: 0.4, y: 0.0), CGPoint(x: 0.2, y: 1.0))
+    /// The app's background (ContentView's nuvioBackgroundColor), to cover the card's old spot.
+    private let pageBackground = UIColor(red: 0.051, green: 0.051, blue: 0.051, alpha: 1.0)
 
     private func log(_ message: String) {
         PosterFlight.shared.log(message: message)
@@ -57,7 +63,8 @@ final class PosterFlightAnimator {
             card: CGRect(x: plan.cardX, y: plan.cardY, width: plan.cardWidth, height: plan.cardHeight),
             cardCorner: CGFloat(plan.cardCorner),
             target: CGRect(x: plan.targetX, y: plan.targetY, width: plan.targetWidth, height: plan.targetHeight),
-            targetCorner: CGFloat(plan.targetCorner)
+            targetCorner: CGFloat(plan.targetCorner),
+            cardImageURL: plan.cardImageUrl
         )
         guard window.bounds.intersects(flight.card) else {
             log("open: card is off screen, normal slide")
@@ -77,11 +84,17 @@ final class PosterFlightAnimator {
         let container = UIView(frame: window.bounds)
         container.backgroundColor = .clear
         container.addSubview(screenShot)
+        // Cover the card in the old screen: its picture is the one flying.
+        let hole = UIView(frame: flight.card.insetBy(dx: -2, dy: -2))
+        hole.backgroundColor = pageBackground
+        hole.layer.cornerRadius = flight.cardCorner + 2
+        screenShot.addSubview(hole)
         let holder = makeHolder(posterShot, frame: flight.card, corner: flight.cardCorner)
         container.addSubview(holder)
         window.addSubview(container)
         overlay = container
 
+        PosterFlight.shared.setPagePosterHidden(hidden: true)
         let wrapper = RouteWrapper(route: route)
         var transaction = Transaction()
         transaction.disablesAnimations = true
@@ -92,19 +105,23 @@ final class PosterFlightAnimator {
         log("open: page pushed without the slide, poster gliding from \(Self.describe(flight.card)) to \(Self.describe(flight.target))")
 
         let started = CACurrentMediaTime()
-        UIView.animate(
-            withDuration: openDuration,
-            delay: 0,
-            usingSpringWithDamping: 0.92,
-            initialSpringVelocity: 0,
-            options: [.curveEaseInOut, .allowUserInteraction]
-        ) {
+        // The old screen fades and sinks a little quicker than the poster travels.
+        let fade = UIViewPropertyAnimator(duration: openDuration * 0.7, curve: .easeIn) {
             screenShot.alpha = 0
             screenShot.transform = CGAffineTransform(scaleX: 0.97, y: 0.97)
+        }
+        let glide = UIViewPropertyAnimator(
+            duration: openDuration,
+            controlPoint1: glideCurve.0,
+            controlPoint2: glideCurve.1
+        ) {
             holder.frame = flight.target
             holder.subviews.first?.layer.cornerRadius = flight.targetCorner
-        } completion: { [weak self] _ in
-            UIView.animate(withDuration: 0.16, animations: {
+        }
+        glide.addCompletion { [weak self] _ in
+            // The page's poster takes over, then the flying copy goes away a frame later.
+            PosterFlight.shared.setPagePosterHidden(hidden: false)
+            UIView.animate(withDuration: 0.10, delay: 0.03, options: [], animations: {
                 holder.alpha = 0
             }, completion: { _ in
                 container.removeFromSuperview()
@@ -113,6 +130,8 @@ final class PosterFlightAnimator {
                 self?.log("open: poster landed, glide finished after \(ms) ms")
             })
         }
+        fade.startAnimation()
+        glide.startAnimation()
         removeOverlayLater(container)
         attachBackAction(wrapperID: wrapper.id, coordinator: coordinator, attempt: 0)
         return true
@@ -180,6 +199,8 @@ final class PosterFlightAnimator {
         window.addSubview(container)
         overlay = container
 
+        // The card stays empty until the poster is back in it.
+        PosterFlight.shared.setHiddenCard(imageUrl: flight.cardImageURL)
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -189,19 +210,21 @@ final class PosterFlightAnimator {
         log("back: page closed without the slide, poster gliding back to \(Self.describe(flight.card))")
 
         let started = CACurrentMediaTime()
-        UIView.animate(
-            withDuration: backDuration,
-            delay: 0,
-            usingSpringWithDamping: 0.95,
-            initialSpringVelocity: 0,
-            options: [.curveEaseInOut, .allowUserInteraction]
-        ) {
+        let fade = UIViewPropertyAnimator(duration: backDuration * 0.6, curve: .easeOut) {
             pageShot.alpha = 0
             pageShot.transform = CGAffineTransform(scaleX: 1.02, y: 1.02)
+        }
+        let glide = UIViewPropertyAnimator(
+            duration: backDuration,
+            controlPoint1: glideCurve.0,
+            controlPoint2: glideCurve.1
+        ) {
             holder.frame = flight.card
             holder.subviews.first?.layer.cornerRadius = flight.cardCorner
-        } completion: { [weak self] _ in
-            UIView.animate(withDuration: 0.12, animations: {
+        }
+        glide.addCompletion { [weak self] _ in
+            PosterFlight.shared.setHiddenCard(imageUrl: nil)
+            UIView.animate(withDuration: 0.10, delay: 0.03, options: [], animations: {
                 holder.alpha = 0
             }, completion: { _ in
                 container.removeFromSuperview()
@@ -210,6 +233,8 @@ final class PosterFlightAnimator {
                 self?.log("back: poster back in its card after \(ms) ms")
             })
         }
+        fade.startAnimation()
+        glide.startAnimation()
         removeOverlayLater(container)
     }
 
@@ -238,6 +263,8 @@ final class PosterFlightAnimator {
     private func removeOverlayLater(_ container: UIView) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             guard container.superview != nil else { return }
+            PosterFlight.shared.setPagePosterHidden(hidden: false)
+            PosterFlight.shared.setHiddenCard(imageUrl: nil)
             container.removeFromSuperview()
             if self?.overlay === container { self?.overlay = nil }
             self?.log("safety: removed a glide overlay that was still on screen")

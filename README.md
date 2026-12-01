@@ -1,95 +1,88 @@
 # Nuvio Enhanced (IMDb build)
 
-A personal iOS fork of [luqmanfadlli/NuvioMobile-Enhanced](https://github.com/luqmanfadlli/NuvioMobile-Enhanced), itself an unofficial fork of [NuvioMedia/NuvioMobile](https://github.com/NuvioMedia/NuvioMobile).
+My iOS build of [Luqman's Nuvio Enhanced](https://github.com/luqmanfadlli/NuvioMobile-Enhanced), which is itself a fork of [NuvioMedia/NuvioMobile](https://github.com/NuvioMedia/NuvioMobile). It follows his releases and adds a few things on top.
 
-Everything not listed below is the same as the original fork. For its features, Android builds and support, go there.
-
-> Not affiliated with the Nuvio team or Luqman. Please don't report issues from this build to them.
-
----
+For Android, support and everything else, use [the original fork](https://github.com/luqmanfadlli/NuvioMobile-Enhanced). This build isn't affiliated with the Nuvio team or Luqman, so please don't report its issues to them.
 
 ## What's different
 
-### ⭐ Ratings
-- **Real IMDb episode ratings**, from IMDb's free daily data. No API key or account needed.
-- **IMDb only.** No TMDB badge, and unrated episodes show nothing instead of a TMDB score.
-- **Wide IMDb logo** (2:1), like the official app.
-- **No OMDb setting.** Ratings just work.
+### Ratings
 
-### ⚡ Speed
-- **Titles open faster.** No waiting for TMDB on titles you've opened before, and the details start loading as soon as you tap.
-- **No black loading screen.** While a title loads, its backdrop is already in place, in the page's own colours, so nothing jumps when the page appears.
-- **Ready before you tap.** On Wi-Fi, the titles on screen and the Home rows below are prepared ahead.
-- **Smoothness mode.** A lighter glass look for smoother scrolling. It turns on by itself in Low Power Mode, with Reduce Transparency, or when the phone gets warm.
-- **Press squish** on posters and cards, and pictures fade in twice as fast.
+- Episode ratings come from IMDb's own daily data. No API key or account needed.
+- Episodes show the IMDb rating only. If IMDb hasn't rated an episode yet, nothing is shown instead of a TMDB score.
+- The IMDb logo is drawn at its real width, like the official app.
+- The OMDb key setting is gone, since it isn't needed.
 
-### 📶 Data and size
-- **On mobile data, only essentials.** Only what you open is loaded; the "prepare ahead" extras wait for Wi-Fi.
-- **Smaller download:** 69 MB instead of 83 MB. A 16 MB subtitle font iOS already has is left out.
+### Speed
 
-### 🎬 Streams
-- **English-only first.** When quality is about the same, English-only files beat dual-language ones (like EN/IT).
+- Titles open without waiting for TMDB once you've opened them before, and their details start loading the moment you tap.
+- While a title loads you see its backdrop where the page puts it, in the page's colours, so nothing jumps when it appears.
+- On Wi-Fi, the titles on screen and the Home rows below are prepared before you get to them.
+- Smoothness mode swaps the live glass blur for a lighter look. It turns itself on in Low Power Mode, with Reduce Transparency, or when the phone gets warm.
+- Posters squish slightly when pressed, and pictures fade in faster.
 
-### ⚙️ Settings
-Settings > Layout > Performance:
+### Data and size
 
-| Switch | What it does |
-| --- | --- |
-| Smoothness mode | Lighter glass for smoother scrolling |
-| Turn on automatically | Low Power Mode, Reduce Transparency or a warm phone |
-| On mobile data, only essentials | Skip loading ahead when not on Wi-Fi |
+- On mobile data the app only loads what you open. Preparing ahead waits for Wi-Fi.
+- The download is 69 MB instead of 83 MB. It leaves out a 16 MB subtitle font that iOS already has.
 
----
+### Streams
 
-## Shared with the original fork
+- When the quality is about the same, English-only files are picked over dual-language ones like EN/IT.
 
-These started here and are now part of Luqman's app:
+### Settings
 
-- **Sort, Filters and "Play best for this device"** on the Streams page, with picks sized for your screen
-- **No blurred strip** at the top of pages
-- **Just the floating pill** for the tab bar, without the blurred band behind it
+Under Settings > Layout > Performance:
 
----
+- **Smoothness mode**: the lighter look, for smoother scrolling.
+- **Turn on automatically**: in Low Power Mode, with Reduce Transparency, or when warm.
+- **On mobile data, only essentials**: no preparing ahead off Wi-Fi.
+
+## Now in the original fork
+
+These started here and Luqman has since added them to his app:
+
+- Sort, Filters and "Play best for this device" on the Streams page
+- No blurred strip at the top of pages
+- Only the floating pill for the tab bar, without the band behind it
 
 ## Screenshots
 
 <table>
   <tr>
-    <th>Ratings before</th>
-    <th>Ratings after</th>
+    <td align="center">Ratings, before</td>
+    <td align="center">Ratings, after</td>
   </tr>
   <tr>
-    <td><img src="docs/fork-screenshots/tmdb-episode-ratings-before.jpg" width="260" alt="Before: IMDb and TMDB ratings"></td>
-    <td><img src="docs/fork-screenshots/imdb-episode-ratings.jpg" width="260" alt="After: IMDb rating only, wide logo"></td>
+    <td><img src="docs/fork-screenshots/tmdb-episode-ratings-before.jpg" width="260" alt="Episode ratings with IMDb and TMDB"></td>
+    <td><img src="docs/fork-screenshots/imdb-episode-ratings.jpg" width="260" alt="Episode ratings with IMDb only"></td>
   </tr>
   <tr>
-    <th>Top of the page before</th>
-    <th>Top of the page after</th>
+    <td align="center">Top of the page, before</td>
+    <td align="center">Top of the page, after</td>
   </tr>
   <tr>
-    <td><img src="docs/fork-screenshots/top-blur-before.jpg" width="260" alt="Before: blurred strip across the top"></td>
-    <td><img src="docs/fork-screenshots/top-blur-after.jpg" width="260" alt="After: artwork sharp up to the top"></td>
+    <td><img src="docs/fork-screenshots/top-blur-before.jpg" width="260" alt="Blurred strip across the top"></td>
+    <td><img src="docs/fork-screenshots/top-blur-after.jpg" width="260" alt="Artwork sharp up to the top"></td>
   </tr>
   <tr>
-    <th>Streams</th>
-    <th>Filters</th>
+    <td align="center">Streams</td>
+    <td align="center">Filters</td>
   </tr>
   <tr>
-    <td><img src="docs/fork-screenshots/streams-list.jpg" width="260" alt="Streams list with Play best for this device"></td>
-    <td><img src="docs/fork-screenshots/streams-filters.jpg" width="260" alt="Filters"></td>
+    <td><img src="docs/fork-screenshots/streams-list.jpg" width="260" alt="Streams list"></td>
+    <td><img src="docs/fork-screenshots/streams-filters.jpg" width="260" alt="Stream filters"></td>
   </tr>
 </table>
 
----
-
 ## Install
 
-Add this source in Feather, AltStore or SideStore:
+Add this source to Feather, AltStore or SideStore and install **Nuvio Enhanced (IMDb)**:
 
 ```
 https://raw.githubusercontent.com/lalith14/NuvioMobile-Enhanced/feather-source/source.json
 ```
 
-Install **Nuvio Enhanced (IMDb)**. *Nuvio TEST* in the same source is only for trying fixes; you don't need it.
+The source also lists Nuvio TEST, which is only for trying fixes.
 
-Or download the IPA from [Releases](https://github.com/lalith14/NuvioMobile-Enhanced/releases/latest). It's unsigned: sign it with the same certificate as your installed Nuvio and install over it to keep your data.
+You can also grab the IPA from [Releases](https://github.com/lalith14/NuvioMobile-Enhanced/releases/latest). It's unsigned, so sign it with the same certificate as your current Nuvio and install over it to keep your data.

@@ -1,6 +1,8 @@
 package com.nuvio.app.features.details
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -28,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +49,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,12 +62,15 @@ import com.nuvio.app.core.ui.platformPhysicalTopInset
 import com.nuvio.app.core.ui.smooth.SmoothnessMode
 import com.nuvio.app.features.details.components.DetailHero
 import com.nuvio.app.navigation.LocalUseNativeNavigation
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 /**
  * Fork: Vyse-style details page top for phones ("Poster style details page", on by default).
  *
- * The tapped poster sits as a card on a soft, blurred copy of the artwork, with the logo (or
- * title) and genres under it. It's built from what the catalog card already showed, so the
+ * The tapped poster sits as a card on a soft, blurred copy of the artwork, with the logo and
+ * genres under it. There's no title text: the logo fades in once it has loaded (the poster
+ * already shows the title); without a logo the space stays empty. It's built from what the catalog card already showed, so the
  * loading page shows the finished top at once (no spinner), with grey blocks where the rest of
  * the page will go. When the details arrive the real page draws the same top from the same
  * catalog info, so the top doesn't move or change; only the parts below fill in.
@@ -133,10 +138,11 @@ internal fun DetailsLoadingPage(type: String, id: String): Boolean {
     LaunchedEffect(type, id) {
         OpenTiming.log(
             "poster top on the loading page: poster ${if (data.posterUrl != null) "yes" else "NO"}, " +
-                "backdrop ${if (data.backdropUrl != null) "yes" else "NO"}, logo ${if (data.logoUrl != null) "yes" else "no (title text)"}, " +
+                "backdrop ${if (data.backdropUrl != null) "yes" else "NO"}, logo ${if (data.logoUrl != null) "yes" else "not yet (fades in with the details)"}, " +
                 "grey blocks shown, no spinner",
         )
     }
+    SideEffect { DetailsWarmup.loadingPageShownAt = TimeSource.Monotonic.markNow() }
     val pageColor = rememberPosterPageColor(data.backdropUrl ?: data.posterUrl)
     Column(
         modifier = Modifier
@@ -259,7 +265,7 @@ internal fun ForkDetailHero(
 }
 
 /** Same request as the catalog card (data + fallback key), so the card's picture is reused. */
-private fun posterRequest(context: PlatformContext, url: String, fallbackUrl: String?): ImageRequest =
+internal fun forkPosterRequest(context: PlatformContext, url: String, fallbackUrl: String?): ImageRequest =
     ImageRequest.Builder(context)
         .data(url)
         .apply {
@@ -271,8 +277,8 @@ private fun posterRequest(context: PlatformContext, url: String, fallbackUrl: St
         .build()
 
 /**
- * The poster-style top: soft artwork behind (decoded tiny and stretched, so it's blurry without a
- * live blur), the poster card, then the logo or title and the genres.
+ * The poster-style top: soft artwork behind (decoded small and stretched, so it's blurry without
+ * a live blur), the poster card, then the logo and the genres.
  */
 @Composable
 private fun ForkPosterTop(
@@ -306,7 +312,7 @@ private fun ForkPosterTop(
                 val softRequest = remember(backgroundUrl) {
                     ImageRequest.Builder(context)
                         .data(backgroundUrl)
-                        .size(40, 40)
+                        .size(96, 96)
                         .memoryCacheKey("$backgroundUrl#fork-soft")
                         .build()
                 }
@@ -318,8 +324,8 @@ private fun ForkPosterTop(
                         .fillMaxSize()
                         .graphicsLayer {
                             translationY = scrollOffset() * 0.5f
-                            scaleX = 1.3f
-                            scaleY = 1.3f
+                            scaleX = 1.2f
+                            scaleY = 1.2f
                         },
                     onSuccess = { state ->
                         onBackdropLoaded?.invoke(state.painter, null)
@@ -358,7 +364,7 @@ private fun ForkPosterTop(
                 val posterUrl = data.posterUrl
                 if (posterUrl != null) {
                     val request = remember(posterUrl, data.posterFallbackUrl) {
-                        posterRequest(context, posterUrl, data.posterFallbackUrl)
+                        forkPosterRequest(context, posterUrl, data.posterFallbackUrl)
                     }
                     AsyncImage(
                         model = request,
@@ -371,37 +377,42 @@ private fun ForkPosterTop(
                 }
             }
             Spacer(modifier = Modifier.height(18.dp))
-            var logoFailed by remember(data.logoUrl) { mutableStateOf(false) }
-            val logoUrl = data.logoUrl
-            if (logoUrl != null && !logoFailed) {
-                AsyncImage(
-                    model = logoUrl,
-                    contentDescription = data.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth(0.62f)
-                        .height(64.dp),
-                    onSuccess = { OpenTiming.log("poster top ($phase): logo from ${it.result.dataSource}") },
-                    onError = {
-                        logoFailed = true
-                        OpenTiming.log("poster top ($phase): logo FAILED, showing the title instead")
-                    },
-                )
-            } else {
-                Text(
-                    text = data.name,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .padding(top = 4.dp),
-                )
+            // The logo fades in once loaded; no title text (the poster already shows the title).
+            var logoLoaded by remember(data.logoUrl) { mutableStateOf(false) }
+            val logoAlpha by animateFloatAsState(
+                targetValue = if (logoLoaded) 1f else 0f,
+                animationSpec = tween(260),
+                label = "fork_poster_top_logo",
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.62f)
+                    .height(64.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val logoUrl = data.logoUrl
+                if (logoUrl != null) {
+                    AsyncImage(
+                        model = logoUrl,
+                        contentDescription = data.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = logoAlpha },
+                        onSuccess = {
+                            logoLoaded = true
+                            OpenTiming.log("poster top ($phase): logo from ${it.result.dataSource}, fading in")
+                        },
+                        onError = { OpenTiming.log("poster top ($phase): logo FAILED, space left empty") },
+                    )
+                }
             }
             Spacer(modifier = Modifier.height(8.dp))
+            val genresAlpha by animateFloatAsState(
+                targetValue = if (data.genres.isEmpty()) 0f else 1f,
+                animationSpec = tween(260),
+                label = "fork_poster_top_genres",
+            )
             Text(
                 text = data.genres.take(3).joinToString(" • "),
                 style = MaterialTheme.typography.bodyMedium,
@@ -410,7 +421,8 @@ private fun ForkPosterTop(
                 maxLines = 1,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(20.dp),
+                    .height(20.dp)
+                    .graphicsLayer { alpha = genresAlpha },
             )
         }
     }
@@ -465,3 +477,20 @@ private fun DetailsSkeleton() {
         }
     }
 }
+
+/**
+ * Fork hook in Luqman's DetailSectionContainer: right after the poster-style loading page (within
+ * 1.5 s), each lower section fades in instead of popping over the grey blocks. Sections that
+ * appear later (scrolling) are drawn normally.
+ */
+@Composable
+internal fun Modifier.forkSectionReveal(): Modifier {
+    val reveal = remember {
+        DetailsWarmup.loadingPageShownAt?.elapsedNow()?.let { it < 1500.milliseconds } == true
+    }
+    if (!reveal) return this
+    val alpha = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { alpha.animateTo(1f, tween(240)) }
+    return this.graphicsLayer { this.alpha = alpha.value }
+}
+

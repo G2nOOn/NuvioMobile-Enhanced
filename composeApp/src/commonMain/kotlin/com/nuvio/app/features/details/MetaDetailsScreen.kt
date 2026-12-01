@@ -236,8 +236,14 @@ fun MetaDetailsScreen(
     LaunchedEffect(type, id) {
         OpenTiming.log(if (displayedMeta != null) "page shown with its details" else "page shown, waiting for details")
     }
+    var hadDetails by remember(type, id) { mutableStateOf(false) }
     LaunchedEffect(type, id, displayedMeta != null) {
-        if (displayedMeta != null) OpenTiming.log("page filled in") else OpenTiming.log("page lost its details (blank)")
+        if (displayedMeta != null) {
+            hadDetails = true
+            OpenTiming.log("page filled in")
+        } else if (hadDetails) {
+            OpenTiming.log("page lost its details (blank)")
+        }
     }
     val metaScreenSettingsUiState by remember {
         MetaScreenSettingsRepository.ensureLoaded()
@@ -2383,6 +2389,7 @@ private fun DetailSectionContainer(
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .forkSectionReveal() // Fork: fade in after the poster-style loading page
             .padding(horizontal = horizontalPadding)
             .padding(bottom = 20.dp),
         contentAlignment = Alignment.Center,

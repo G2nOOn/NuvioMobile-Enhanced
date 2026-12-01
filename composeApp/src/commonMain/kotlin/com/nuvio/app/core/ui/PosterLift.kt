@@ -87,6 +87,7 @@ internal fun Modifier.posterCardClickable(
     val onPosterClickAnchor = LocalPosterClickAnchor.current
     // Fork: lets DetailsWarmup prefetch the details backdrop outside composition.
     DetailsWarmup.imageContext = coil3.compose.LocalPlatformContext.current
+    val posterFlightEnv = com.nuvio.app.features.details.rememberPosterFlightEnv() // Fork: poster glide
     // Fork: the press state is read while drawing (below), so set it up first.
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -131,6 +132,9 @@ internal fun Modifier.posterCardClickable(
             onClick = {
                 if (onClick != null) {
                     DetailsWarmup.onPosterTapped(zoomImageUrl, zoomFallbackImageUrl) // Fork
+                    source.bounds?.let { // Fork: poster glide to the details page (iPhone)
+                        com.nuvio.app.features.details.PosterFlight.prepare(it, posterFlightEnv, zoomCornerRadius)
+                    }
                     source.bounds?.let { bounds ->
                         onPosterClickAnchor?.invoke(
                             PosterZoomAnchor(bounds, zoomImageUrl, zoomCornerRadius).also { it.source = source },

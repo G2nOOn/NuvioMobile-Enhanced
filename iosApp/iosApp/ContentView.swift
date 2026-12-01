@@ -459,6 +459,8 @@ final class TabNavigationCoordinator: ObservableObject {
             AppKt.disposeRoute(route: route)
             return
         }
+        // Fork: Vyse-style poster glide into the details page (PosterFlight.swift).
+        if PosterFlightAnimator.shared.push(route, coordinator: self) { return }
         path.append(RouteWrapper(route: route))
     }
 

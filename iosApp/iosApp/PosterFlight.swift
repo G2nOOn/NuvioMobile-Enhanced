@@ -1,0 +1,277 @@
+import SwiftUI
+import UIKit
+import ComposeApp
+
+/// Fork: Vyse-style poster glide between a poster card and the details page.
+///
+/// Opening: the screen and the tapped card are photographed and laid over the app, the page is
+/// pushed without the sideways slide, then the old screen fades away (sinking slightly) while the
+/// card's picture glides to where the page draws its poster. The page's own poster is under it
+/// when it lands, so the glide just fades out.
+///
+/// Back button: the same in reverse (page fades, poster glides back into its card), through the
+/// page's `navigationItem.backAction`. The swipe back keeps the normal iOS slide.
+///
+/// Whenever something isn't right (no plan from the tap, no window, a glide already running), it
+/// falls back to the normal slide. Debug: Settings > Advanced > Debug Logs, category "PosterFlight".
+@available(iOS 16.0, *)
+@MainActor
+final class PosterFlightAnimator {
+    static let shared = PosterFlightAnimator()
+
+    private struct Flight {
+        let card: CGRect
+        let cardCorner: CGFloat
+        let target: CGRect
+        let targetCorner: CGFloat
+    }
+
+    private var flights: [UUID: Flight] = [:]
+    private var overlay: UIView?
+
+    private let openDuration: TimeInterval = 0.45
+    private let backDuration: TimeInterval = 0.40
+
+    private func log(_ message: String) {
+        PosterFlight.shared.log(message: message)
+    }
+
+    // MARK: Opening
+
+    /// Called by TabNavigationCoordinator.push. True when it pushed the page itself (with the glide).
+    func push(_ route: AppRoute, coordinator: TabNavigationCoordinator) -> Bool {
+        guard route is DetailRoute else {
+            PosterFlight.shared.clear()
+            return false
+        }
+        guard let plan = PosterFlight.shared.takePending(maxAgeMs: 1500) else { return false }
+        guard overlay == nil else {
+            log("open: a glide is already running, normal slide")
+            return false
+        }
+        guard let window = Self.keyWindow() else {
+            log("open: no window, normal slide")
+            return false
+        }
+        let flight = Flight(
+            card: CGRect(x: plan.cardX, y: plan.cardY, width: plan.cardWidth, height: plan.cardHeight),
+            cardCorner: CGFloat(plan.cardCorner),
+            target: CGRect(x: plan.targetX, y: plan.targetY, width: plan.targetWidth, height: plan.targetHeight),
+            targetCorner: CGFloat(plan.targetCorner)
+        )
+        guard window.bounds.intersects(flight.card) else {
+            log("open: card is off screen, normal slide")
+            return false
+        }
+        guard let screenShot = window.snapshotView(afterScreenUpdates: false),
+              let posterShot = window.resizableSnapshotView(
+                  from: flight.card,
+                  afterScreenUpdates: false,
+                  withCapInsets: .zero
+              )
+        else {
+            log("open: couldn't photograph the screen, normal slide")
+            return false
+        }
+
+        let container = UIView(frame: window.bounds)
+        container.backgroundColor = .clear
+        container.addSubview(screenShot)
+        let holder = makeHolder(posterShot, frame: flight.card, corner: flight.cardCorner)
+        container.addSubview(holder)
+        window.addSubview(container)
+        overlay = container
+
+        let wrapper = RouteWrapper(route: route)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            coordinator.path.append(wrapper)
+        }
+        flights[wrapper.id] = flight
+        log("open: page pushed without the slide, poster gliding from \(Self.describe(flight.card)) to \(Self.describe(flight.target))")
+
+        let started = CACurrentMediaTime()
+        UIView.animate(
+            withDuration: openDuration,
+            delay: 0,
+            usingSpringWithDamping: 0.92,
+            initialSpringVelocity: 0,
+            options: [.curveEaseInOut, .allowUserInteraction]
+        ) {
+            screenShot.alpha = 0
+            screenShot.transform = CGAffineTransform(scaleX: 0.97, y: 0.97)
+            holder.frame = flight.target
+            holder.subviews.first?.layer.cornerRadius = flight.targetCorner
+        } completion: { [weak self] _ in
+            UIView.animate(withDuration: 0.16, animations: {
+                holder.alpha = 0
+            }, completion: { _ in
+                container.removeFromSuperview()
+                if self?.overlay === container { self?.overlay = nil }
+                let ms = Int((CACurrentMediaTime() - started) * 1000)
+                self?.log("open: poster landed, glide finished after \(ms) ms")
+            })
+        }
+        removeOverlayLater(container)
+        attachBackAction(wrapperID: wrapper.id, coordinator: coordinator, attempt: 0)
+        return true
+    }
+
+    // MARK: Going back
+
+    private func attachBackAction(wrapperID: UUID, coordinator: TabNavigationCoordinator, attempt: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { [weak self, weak coordinator] in
+            guard let self, let coordinator else { return }
+            guard coordinator.path.last?.id == wrapperID else { return }
+            guard let navigation = Self.visibleNavigationController(),
+                  navigation.viewControllers.count >= 2,
+                  let page = navigation.topViewController
+            else {
+                if attempt < 6 {
+                    self.attachBackAction(wrapperID: wrapperID, coordinator: coordinator, attempt: attempt + 1)
+                } else {
+                    self.log("back: couldn't find the page, back will slide normally")
+                }
+                return
+            }
+            page.navigationItem.backAction = UIAction { [weak self, weak coordinator] _ in
+                guard let self, let coordinator else { return }
+                self.back(wrapperID: wrapperID, coordinator: coordinator)
+            }
+            self.log("back: glide back is set up for this page")
+        }
+    }
+
+    private func back(wrapperID: UUID, coordinator: TabNavigationCoordinator) {
+        guard coordinator.path.last?.id == wrapperID else {
+            log("back: this page isn't on top, normal back")
+            coordinator.pop()
+            return
+        }
+        guard let flight = flights[wrapperID], overlay == nil, let window = Self.keyWindow() else {
+            log("back: no glide for this page, normal back")
+            coordinator.pop()
+            return
+        }
+        // Start from where the page's poster is now (the page may have been scrolled).
+        var from = flight.target
+        if let now = PosterFlight.shared.pagePosterRect() {
+            from = CGRect(x: now.x, y: now.y, width: now.width, height: now.height)
+        }
+        guard from.maxY > 60, from.minY < window.bounds.height - 40 else {
+            log("back: page scrolled past the poster, normal back")
+            flights[wrapperID] = nil
+            coordinator.pop()
+            return
+        }
+        guard let pageShot = window.snapshotView(afterScreenUpdates: false),
+              let posterShot = window.resizableSnapshotView(from: from, afterScreenUpdates: false, withCapInsets: .zero)
+        else {
+            log("back: couldn't photograph the screen, normal back")
+            coordinator.pop()
+            return
+        }
+
+        let container = UIView(frame: window.bounds)
+        container.addSubview(pageShot)
+        let holder = makeHolder(posterShot, frame: from, corner: flight.targetCorner)
+        container.addSubview(holder)
+        window.addSubview(container)
+        overlay = container
+
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            coordinator.pop()
+        }
+        flights[wrapperID] = nil
+        log("back: page closed without the slide, poster gliding back to \(Self.describe(flight.card))")
+
+        let started = CACurrentMediaTime()
+        UIView.animate(
+            withDuration: backDuration,
+            delay: 0,
+            usingSpringWithDamping: 0.95,
+            initialSpringVelocity: 0,
+            options: [.curveEaseInOut, .allowUserInteraction]
+        ) {
+            pageShot.alpha = 0
+            pageShot.transform = CGAffineTransform(scaleX: 1.02, y: 1.02)
+            holder.frame = flight.card
+            holder.subviews.first?.layer.cornerRadius = flight.cardCorner
+        } completion: { [weak self] _ in
+            UIView.animate(withDuration: 0.12, animations: {
+                holder.alpha = 0
+            }, completion: { _ in
+                container.removeFromSuperview()
+                if self?.overlay === container { self?.overlay = nil }
+                let ms = Int((CACurrentMediaTime() - started) * 1000)
+                self?.log("back: poster back in its card after \(ms) ms")
+            })
+        }
+        removeOverlayLater(container)
+    }
+
+    // MARK: Helpers
+
+    /// The flying picture: rounded, with a soft shadow.
+    private func makeHolder(_ shot: UIView, frame: CGRect, corner: CGFloat) -> UIView {
+        let holder = UIView(frame: frame)
+        holder.layer.shadowColor = UIColor.black.cgColor
+        holder.layer.shadowOpacity = 0.45
+        holder.layer.shadowRadius = 18
+        holder.layer.shadowOffset = CGSize(width: 0, height: 10)
+        let clip = UIView(frame: holder.bounds)
+        clip.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        clip.layer.cornerRadius = corner
+        clip.layer.cornerCurve = .continuous
+        clip.clipsToBounds = true
+        shot.frame = clip.bounds
+        shot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        clip.addSubview(shot)
+        holder.addSubview(clip)
+        return holder
+    }
+
+    /// Safety net: never leave the overlay on screen.
+    private func removeOverlayLater(_ container: UIView) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard container.superview != nil else { return }
+            container.removeFromSuperview()
+            if self?.overlay === container { self?.overlay = nil }
+            self?.log("safety: removed a glide overlay that was still on screen")
+        }
+    }
+
+    private static func describe(_ rect: CGRect) -> String {
+        "\(Int(rect.width))x\(Int(rect.height)) at (\(Int(rect.minX)), \(Int(rect.minY)))"
+    }
+
+    static func keyWindow() -> UIWindow? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first { $0.isKeyWindow }
+    }
+
+    /// The navigation controller of the tab on screen (the one with the most pages).
+    static func visibleNavigationController() -> UINavigationController? {
+        guard let root = keyWindow()?.rootViewController else { return nil }
+        var best: UINavigationController?
+        func visit(_ controller: UIViewController) {
+            if let navigation = controller as? UINavigationController,
+               navigation.view.window != nil,
+               !navigation.view.isHidden,
+               navigation.viewControllers.count > (best?.viewControllers.count ?? 0) {
+                best = navigation
+            }
+            controller.children.forEach(visit)
+            if let presented = controller.presentedViewController {
+                visit(presented)
+            }
+        }
+        visit(root)
+        return best
+    }
+}

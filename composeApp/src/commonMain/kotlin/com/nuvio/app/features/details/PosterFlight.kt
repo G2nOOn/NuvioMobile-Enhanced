@@ -1,0 +1,130 @@
+package com.nuvio.app.features.details
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Dp
+import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.core.ui.platformPhysicalTopInset
+import com.nuvio.app.core.ui.smooth.SmoothnessMode
+import com.nuvio.app.navigation.LocalUseNativeNavigation
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
+/**
+ * Fork: where a poster glide starts and ends, in screen points. Built when a poster card is
+ * tapped and read by iosApp/PosterFlight.swift when the details page is pushed.
+ */
+class PosterFlightPlan(
+    val cardX: Double,
+    val cardY: Double,
+    val cardWidth: Double,
+    val cardHeight: Double,
+    val cardCorner: Double,
+    val targetX: Double,
+    val targetY: Double,
+    val targetWidth: Double,
+    val targetHeight: Double,
+    val targetCorner: Double,
+)
+
+/** A rectangle in screen points. */
+class PosterFlightRect(val x: Double, val y: Double, val width: Double, val height: Double)
+
+/** Screen facts needed to work out where the poster lands, read during composition. */
+internal class PosterFlightEnv(
+    val density: Float,
+    val screenWidthDp: Float,
+    val topInsetDp: Float?,
+)
+
+@Composable
+internal fun rememberPosterFlightEnv(): PosterFlightEnv {
+    val density = LocalDensity.current
+    val widthDp = with(density) { LocalWindowInfo.current.containerSize.width.toDp().value }
+    val topInset = if (LocalUseNativeNavigation.current) platformPhysicalTopInset().value else null
+    return PosterFlightEnv(density.density, widthDp, topInset)
+}
+
+/**
+ * Fork: the Vyse-style poster glide (iPhone, poster style). Debug: Settings > Advanced >
+ * Debug Logs, category "PosterFlight".
+ */
+object PosterFlight {
+    private const val Tag = "PosterFlight"
+
+    private var pending: PosterFlightPlan? = null
+    private var pendingAt: TimeMark? = null
+
+    /** Where the open page's poster card is right now (points), for the glide back. */
+    private var pagePoster: PosterFlightRect? = null
+
+    fun log(message: String) {
+        InAppLogger.info(Tag, message)
+    }
+
+    /** Called on a poster tap with the card's bounds (pixels, in the screen's coordinates). */
+    internal fun prepare(cardPx: Rect, env: PosterFlightEnv, cardCorner: Dp) {
+        pending = null
+        pendingAt = null
+        if (!SmoothnessMode.posterDetails) return
+        val topInset = env.topInsetDp ?: return // not the iPhone page system
+        val d = env.density
+        val w = cardPx.width / d
+        val h = cardPx.height / d
+        when {
+            env.screenWidthDp >= 600f -> log("tap: wide screen, normal slide")
+            w <= 0f || h < w * 1.2f -> log("tap: not a poster-shaped card (${w.toInt()}x${h.toInt()}), normal slide")
+            else -> {
+                // Same layout as ForkPosterTop: 52% of the width (160-240), 2:3, centred, below the bar.
+                val targetWidth = (env.screenWidthDp * 0.52f).coerceIn(160f, 240f)
+                pending = PosterFlightPlan(
+                    cardX = (cardPx.left / d).toDouble(),
+                    cardY = (cardPx.top / d).toDouble(),
+                    cardWidth = w.toDouble(),
+                    cardHeight = h.toDouble(),
+                    cardCorner = cardCorner.value.toDouble(),
+                    targetX = ((env.screenWidthDp - targetWidth) / 2f).toDouble(),
+                    targetY = (topInset + 52f).toDouble(),
+                    targetWidth = targetWidth.toDouble(),
+                    targetHeight = (targetWidth * 1.5f).toDouble(),
+                    targetCorner = 14.0,
+                )
+                pendingAt = TimeSource.Monotonic.markNow()
+                log("tap: card at ${w.toInt()}x${h.toInt()} (${(cardPx.left / d).toInt()}, ${(cardPx.top / d).toInt()}), glide planned")
+            }
+        }
+    }
+
+    /** The plan for the page being pushed now, if the tap was recent enough. Clears it. */
+    fun takePending(maxAgeMs: Long): PosterFlightPlan? {
+        val plan = pending ?: return null
+        val age = pendingAt?.elapsedNow()?.inWholeMilliseconds ?: Long.MAX_VALUE
+        pending = null
+        pendingAt = null
+        if (age > maxAgeMs) {
+            log("open: tap was ${age} ms ago (slow lookup), normal slide")
+            return null
+        }
+        return plan
+    }
+
+    /** A push that isn't a details page: forget any planned glide. */
+    fun clear() {
+        pending = null
+        pendingAt = null
+    }
+
+    internal fun reportPagePoster(boundsPx: Rect, density: Float) {
+        pagePoster = PosterFlightRect(
+            x = (boundsPx.left / density).toDouble(),
+            y = (boundsPx.top / density).toDouble(),
+            width = (boundsPx.width / density).toDouble(),
+            height = (boundsPx.height / density).toDouble(),
+        )
+    }
+
+    /** Where the open page's poster card is now, or null. */
+    fun pagePosterRect(): PosterFlightRect? = pagePoster
+}

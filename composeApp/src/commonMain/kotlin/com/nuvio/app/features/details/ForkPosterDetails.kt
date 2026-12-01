@@ -45,7 +45,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextAlign
@@ -353,10 +355,24 @@ private fun ForkPosterTop(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val shape = RoundedCornerShape(14.dp)
+            val density = LocalDensity.current.density
             Box(
                 modifier = Modifier
                     .width(posterWidth)
                     .aspectRatio(2f / 3f)
+                    .onGloballyPositioned { coordinates ->
+                        // Where the poster is on screen, for the glide back to the card.
+                        val position = coordinates.positionInRoot()
+                        PosterFlight.reportPagePoster(
+                            androidx.compose.ui.geometry.Rect(
+                                left = position.x,
+                                top = position.y,
+                                right = position.x + coordinates.size.width,
+                                bottom = position.y + coordinates.size.height,
+                            ),
+                            density,
+                        )
+                    }
                     .shadow(elevation = 24.dp, shape = shape)
                     .clip(shape)
                     .background(Color.White.copy(alpha = 0.06f)),

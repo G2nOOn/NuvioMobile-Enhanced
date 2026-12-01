@@ -467,10 +467,12 @@ fun MetaDetailsScreen(
         ) {
             when {
             displayedMeta == null && uiState.isLoading -> {
-                DetailsLoadingPlaceholder(type = type, id = id) // Fork: catalog backdrop instead of black
-                NuvioLoadingIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                )
+                // Fork: poster-style page from the catalog's info, or the backdrop loading screen + spinner.
+                if (!DetailsLoadingPage(type = type, id = id)) {
+                    NuvioLoadingIndicator(
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
             }
 
             displayedMeta == null && uiState.errorMessage != null -> {
@@ -1301,7 +1303,7 @@ fun MetaDetailsScreen(
                                                 },
                                             )
                                         } else {
-                                            DetailHero(
+                                            ForkDetailHero( // Fork: poster style, or Luqman's DetailHero
                                                 meta = meta,
                                                 isTablet = isTablet,
                                                 contentMaxWidth = contentMaxWidth,

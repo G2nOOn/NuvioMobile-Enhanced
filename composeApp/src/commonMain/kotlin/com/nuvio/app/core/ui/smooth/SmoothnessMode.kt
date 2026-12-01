@@ -16,6 +16,7 @@ object SmoothnessMode {
     private const val UserEnabledKey = "fork_smoothness_mode_enabled"
     private const val AutomaticKey = "fork_smoothness_mode_automatic"
     private const val MobileEssentialsKey = "fork_mobile_data_essentials_only"
+    private const val PosterDetailsKey = "fork_details_poster_style"
 
     var userEnabled: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(UserEnabledKey) ?: false)
         private set
@@ -30,6 +31,18 @@ object SmoothnessMode {
      */
     var mobileEssentialsOnly: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(MobileEssentialsKey) ?: true)
         private set
+
+    /**
+     * Details page top in poster style (poster card on blurred artwork, shown at once from the
+     * catalog's info) instead of the full-width backdrop. Phones only.
+     */
+    var posterDetails: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(PosterDetailsKey) ?: true)
+        private set
+
+    fun updatePosterDetails(enabled: Boolean) {
+        posterDetails = enabled
+        SmoothnessPlatform.saveBoolean(PosterDetailsKey, enabled)
+    }
 
     /** True on Wi-Fi, or anywhere when "On mobile data, only essentials" is off. */
     val extrasAllowed: Boolean

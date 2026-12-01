@@ -47,6 +47,15 @@ internal fun LazyListScope.smoothnessSettingsContent(isTablet: Boolean) {
                     isTablet = isTablet,
                     onCheckedChange = SmoothnessMode::updateMobileEssentialsOnly,
                 )
+                SettingsGroupDivider(isTablet = isTablet)
+                SettingsSwitchRow(
+                    title = "Poster style details page",
+                    description = "Titles open with their poster on blurred artwork, shown straight away from " +
+                        "what the catalog already knows. Off: the full-width backdrop. Phones only.",
+                    checked = SmoothnessMode.posterDetails,
+                    isTablet = isTablet,
+                    onCheckedChange = SmoothnessMode::updatePosterDetails,
+                )
             }
         }
     }

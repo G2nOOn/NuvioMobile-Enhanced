@@ -125,6 +125,20 @@ internal object DetailsWarmup {
     private var pendingBackdrop: String? = null
     private var pendingAt: TimeMark? = null
     private val backdrops = LinkedHashMap<String, String>()
+
+    /** What the catalog card already showed, for the poster-style page (kept per title, max 8). */
+    internal class CatalogPreview(
+        val meta: MetaPreview,
+        val posterUrl: String?,
+        val posterFallbackUrl: String?,
+    )
+    private var pendingPreview: MetaPreview? = null
+    private var tappedPoster: Pair<String, String?>? = null
+    private var tappedPosterAt: TimeMark? = null
+    private val previews = LinkedHashMap<String, CatalogPreview>()
+
+    /** Height of the poster-style top on the loading page, to check the real page matches it. */
+    internal val loadingTopHeights = HashMap<String, Int>()
     private var backdropJob: Job? = null
 
     private var lastOpenedKey: String? = null
@@ -132,9 +146,13 @@ internal object DetailsWarmup {
 
     // ---- Tap ----
 
-    fun onPosterTapped(@Suppress("UNUSED_PARAMETER") imageUrl: String?, @Suppress("UNUSED_PARAMETER") fallbackUrl: String? = null) {
+    fun onPosterTapped(imageUrl: String?, fallbackUrl: String? = null) {
         OpenTiming.begin("")
+        tappedPoster = imageUrl?.takeIf { it.isNotBlank() }?.let { it to fallbackUrl?.takeIf(String::isNotBlank) }
+        tappedPosterAt = TimeSource.Monotonic.markNow()
     }
+
+    fun savedPreview(type: String, id: String): CatalogPreview? = previews[key(type, id)]
 
     // ---- IMDb ids saved on the phone ----
 
@@ -216,6 +234,7 @@ internal object DetailsWarmup {
      * the title being opened: its backdrop and logo start downloading now.
      */
     fun onPreviewOpening(meta: MetaPreview) {
+        pendingPreview = meta
         val url = meta.banner?.takeIf { it.isNotBlank() }
         if (url != null && url == pendingBackdrop) return
         pendingBackdrop = url
@@ -252,6 +271,19 @@ internal object DetailsWarmup {
             backdrops.remove(key)
             backdrops[key] = backdrop
             while (backdrops.size > MaxSaved) backdrops.remove(backdrops.keys.first())
+        }
+        val preview = pendingPreview
+        pendingPreview = null
+        val tap = tappedPoster?.takeIf { tappedPosterAt?.elapsedNow()?.let { it < BackdropWindow } == true }
+        tappedPoster = null
+        if (preview != null) {
+            previews.remove(key)
+            previews[key] = CatalogPreview(
+                meta = preview,
+                posterUrl = tap?.first ?: preview.poster?.takeIf { it.isNotBlank() },
+                posterFallbackUrl = if (tap != null) tap.second else null,
+            )
+            while (previews.size > MaxSaved) previews.remove(previews.keys.first())
         }
         val cached = MetaDetailsRepository.peek(route.type, route.id) != null
         OpenTiming.log("opening $key (details already on the phone: ${if (cached) "yes" else "no"})")

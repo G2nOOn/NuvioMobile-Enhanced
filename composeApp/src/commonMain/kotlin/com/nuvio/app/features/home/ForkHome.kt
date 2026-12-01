@@ -168,10 +168,29 @@ internal object ForkHome {
     }
 
     fun updatePrefs(rebuild: Boolean = false, transform: (ForkHomePrefs) -> ForkHomePrefs) {
+        val before = ForkHomePrefsStore.prefs
         ForkHomePrefsStore.update(transform)
+        log("setting changed: ${describeChange(before, ForkHomePrefsStore.prefs)}${if (rebuild) " (rebuilding)" else ""}")
         refreshUi()
         if (rebuild) ensureFresh(recentSeeds, force = true)
     }
+
+    private fun describeChange(a: ForkHomePrefs, b: ForkHomePrefs): String = buildList {
+        if (a.autoOrder != b.autoOrder) add("order by taste ${if (b.autoOrder) "on" else "off"}")
+        if (a.order != b.order) add("row order ${b.order.take(6).joinToString(">")}…")
+        if (a.hiddenRows != b.hiddenRows) add("hidden rows ${b.hiddenRows.joinToString().ifEmpty { "none" }}")
+        if (a.seedsOff != b.seedsOff) add("not shaping picks ${b.seedsOff.size} titles")
+        if (a.blocked != b.blocked) add("not interested ${b.blocked.values.distinct().joinToString().ifEmpty { "none" }}")
+        if (a.blockedGenres != b.blockedGenres) add("hidden genres ${b.blockedGenres.joinToString().ifEmpty { "none" }}")
+        if (a.languages != b.languages) add("languages ${b.languages?.joinToString() ?: "auto"}")
+        if (a.refreshMinutes != b.refreshMinutes) add("refresh every ${b.refreshMinutes} min")
+        if (a.serviceOrder != b.serviceOrder) add("service order changed")
+        if (a.hiddenServices != b.hiddenServices) add("hidden services ${b.hiddenServices.size}")
+        if (a.serviceRegions != b.serviceRegions) add("service countries ${b.serviceRegions}")
+        if (a.servicePageOrder != b.servicePageOrder || a.servicePageHidden != b.servicePageHidden) {
+            add("service page rows: hidden ${b.servicePageHidden.joinToString().ifEmpty { "none" }}")
+        }
+    }.joinToString("; ").ifEmpty { "no change" }
 
     /** "Not interested" from the poster menu: hidden on Home, and it no longer shapes your picks. */
     fun notInterested(meta: MetaPreview) {
@@ -261,7 +280,10 @@ internal object ForkHome {
         val seedsChanged = key != snapshot.seedKey && !(seeds.isEmpty() && snapshot.seedKey.isNotEmpty())
         val needed = force || snapshot.rows.isEmpty() || ageMs > maxAge || seedsChanged ||
             language != snapshot.language
-        if (!needed) return
+        if (!needed) {
+            log("check: saved Home is ${ageMs / 60000} min old (refresh after ${maxAge / 60000} min), nothing to do")
+            return
+        }
         val buildKey = "$key#$language"
         if (buildJob?.isActive == true && buildingKey == buildKey && !force) return
         buildJob?.cancel()
@@ -348,6 +370,7 @@ internal object ForkHome {
     }
 
     fun openSettings() {
+        log("open Customise Home")
         openRoute?.invoke(
             EntityBrowseRoute(entityKind = ForkPages.Settings, entityId = 0, entityName = "Customise Home"),
         )
@@ -425,6 +448,9 @@ internal object ForkHome {
             }
         }.awaitAll().filterNotNull()
         log("seeds: ${resolvedSeeds.joinToString { "${it.first.name} (${it.third.size})" }.ifEmpty { "none yet" }}")
+        val switchedOff = allSeeds.filter { it.id in ForkHomePrefsStore.prefs.seedsOff }
+        if (switchedOff.isNotEmpty()) log("not shaping picks: ${switchedOff.joinToString { it.name }}")
+        log("language rows: ${languages.joinToString().ifEmpty { "none" }}")
         val seedIds = resolvedSeeds.map { it.second }.toSet()
         fun ForkHomeTitle.notSeed() = tmdbId !in seedIds
 
@@ -573,7 +599,19 @@ internal object ForkHome {
         }
         val blocked = ForkHomePrefsStore.prefs.let { prefs -> prefs.blocked.keys to prefs.blockedGenreIds() }
         val visible = mixed.filter { it.visible(blocked.first, blocked.second) }.map { it.toMeta(heroImages = false) }
-        visible to results.any { (_, pages) -> page < pages }
+        val more = results.any { (_, pages) -> page < pages }
+        log(
+            "service ${query.providerId}/${query.region} ${query.type} " +
+                listOfNotNull(
+                    if (query.gems) "gems" else query.sort,
+                    query.genre, query.language, query.minRating?.let { "$it+" },
+                    if (query.yearFrom != null || query.yearTo != null) "${query.yearFrom ?: ""}-${query.yearTo ?: ""}" else null,
+                    "originals".takeIf { query.originals },
+                ).joinToString(" ") +
+                " page $page: ${visible.size} titles${if (mixed.size != visible.size) " (${mixed.size - visible.size} hidden)" else ""}" +
+                (if (more) ", more" else ", end"),
+        )
+        visible to more
     }
 
     private suspend fun cachedPage(
@@ -583,7 +621,7 @@ internal object ForkHome {
         query: Map<String, String>,
     ): Pair<List<ForkHomeTitle>, Int> {
         val key = endpoint + query.entries.sortedBy { it.key }.joinToString("&") + language
-        pageCache[key]?.let { (at, value) -> if (nowMs() - at < PageCacheMs) return value }
+        pageCache[key]?.let { (at, value) -> if (nowMs() - at < PageCacheMs) return value } // saved, no download
         val value = listPage(endpoint, language, forcedType = type, query = query)
         if (value.first.isNotEmpty()) {
             pageCache[key] = nowMs() to value
@@ -719,6 +757,15 @@ internal object ForkHome {
                 val titles = row.titles.filter { it.visible(blockedIds, blockedGenres) }
                 if (titles.size < 4) null else row.copy(titles = if (row.style == ForkHomeRowStyle.Top10) titles.take(10) else titles)
             }
+        val removedTitles = rows.sumOf { row -> row.titles.count { !it.visible(blockedIds, blockedGenres) } }
+        if (rows.isNotEmpty()) {
+            log(
+                "showing ${uiRows.size}/${rows.size} rows (${if (prefs.autoOrder) "taste order" else "your order"}): " +
+                    uiRows.joinToString { it.key } +
+                    (if (removedTitles > 0) "; $removedTitles titles hidden (not interested/genres)" else "") +
+                    (if (prefs.hiddenRows.isNotEmpty()) "; rows off: ${prefs.hiddenRows.joinToString()}" else ""),
+            )
+        }
         return ForkHomeUi(
             loading = loading,
             hero = hero.filter { it.visible(blockedIds, blockedGenres) }.map { it.toMeta(heroImages = true) },

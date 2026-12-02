@@ -93,7 +93,7 @@ import kotlin.time.Clock
 /*
  * Fork: the Filters sheet, a 1:1 port of VyseTV's Discover filter sheet
  * (lib/screens/discover/discover_page.dart: _openFilterSheet, _FilterPanel, _Chip, _Segmented,
- * _Toggle, _MenuButton, _ProviderPicker, _FiltersButton, _SortBar), by Ayman Marwan, GPL-3.0.
+ * _Toggle, _MenuButton, _ProviderPicker, _FiltersButton, _SortBar), by the VyseTV developers (vysetv.cc), GPL-3.0.
  * Same colours, sizes, spacing and animations. Nuvio's own font is used instead of Inter.
  */
 

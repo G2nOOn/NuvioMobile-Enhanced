@@ -72,7 +72,7 @@ import kotlinx.serialization.json.Json
 
 /*
  * Fork: the Search tab's Discover, a port of VyseTV's Discover page
- * (lib/screens/discover/discover_page.dart, by Ayman Marwan, GPL-3.0), in Nuvio's greys: all of
+ * (lib/screens/discover/discover_page.dart, by the VyseTV developers (vysetv.cc), GPL-3.0), in Nuvio's greys: all of
  * TMDB in an endless poster grid, Vyse's sort bar and Filters, removable pills for what's set, and
  * results that change as you pick (the grid dims, a thin line runs, new posters fade up). A
  * "TMDB / Your addons" switch keeps Nuvio's own addon Discover one tap away.

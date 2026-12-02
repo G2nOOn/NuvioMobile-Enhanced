@@ -1,46 +1,83 @@
 # Nuvio Enhanced (IMDb build)
 
-My iOS build of [Luqman's Nuvio Enhanced](https://github.com/luqmanfadlli/NuvioMobile-Enhanced), which is itself a fork of [NuvioMedia/NuvioMobile](https://github.com/NuvioMedia/NuvioMobile). It follows his releases and adds a few things on top.
+My iPhone build of [Luqman's Nuvio Enhanced](https://github.com/luqmanfadlli/NuvioMobile-Enhanced), which is a fork of [NuvioMedia/NuvioMobile](https://github.com/NuvioMedia/NuvioMobile). It follows his releases and adds a few things on top.
 
-For Android, support and everything else, use [the original fork](https://github.com/luqmanfadlli/NuvioMobile-Enhanced). This build isn't affiliated with the Nuvio team or Luqman, so please don't report its issues to them.
+This build isn't affiliated with the Nuvio team or Luqman, so please don't report its issues to them. For Android and support, use [the original fork](https://github.com/luqmanfadlli/NuvioMobile-Enhanced).
+
+## Install
+
+1. Open Feather, AltStore or SideStore.
+2. Add this source:
+
+   ```
+   https://raw.githubusercontent.com/lalith14/NuvioMobile-Enhanced/feather-source/source.json
+   ```
+
+3. Install **Nuvio Enhanced (IMDb)**.
+
+To update, install it again over the old one. Your settings and history stay.
+
+The source also has **Nuvio TEST**. It's only for trying fixes and installs next to the normal app.
+
+Prefer the IPA? Get it from [Releases](https://github.com/lalith14/NuvioMobile-Enhanced/releases/latest). It's unsigned, so sign it with the same certificate as your current Nuvio and install over it.
 
 ## What's different
 
+### Home made for you
+
+- Rows picked from what you watch: **Because you watched**, **Picked for you**, and genre rows in the order you like them.
+- **New episodes** of shows you're watching, at the top.
+- **Top 10 movies today** and **Top 10 series today**, with a red TOP ribbon.
+- Your **streaming services** as app icons. Tap one for its own page: trending, originals, new, top rated, hidden gems and more.
+- Long-press any poster and pick **Not interested** to hide it.
+- Rows come from TMDB and refresh on their own.
+
+### Discover
+
+In the Search tab, before you type:
+
+- Browse all of TMDB in an endless poster grid.
+- Sort by popular, top rated, newest, box office, hidden gems and more.
+- Filters for genre, year, rating, language, runtime, country, themes, studios, cast and crew, age rating, series status and more.
+- Results change as you tap, with a tag for each filter so you can remove it in one tap.
+- Switch to **Your addons** for Nuvio's normal Discover.
+
 ### Ratings
 
-- Episode ratings come from IMDb's own daily data. No API key or account needed.
-- Episodes show the IMDb rating only. If IMDb hasn't rated an episode yet, nothing is shown instead of a TMDB score.
-- The IMDb logo is drawn at its real width, like the official app.
-- The OMDb key setting is gone, since it isn't needed.
+- Episode ratings come from IMDb, with no key or account needed.
+- If IMDb hasn't rated an episode yet, nothing is shown.
+- The IMDb logo shows at its real size.
 
-### Speed
+### Faster and smoother
 
-- Titles open without waiting for TMDB once you've opened them before, and their details start loading the moment you tap.
-- While a title loads you see its backdrop where the page puts it, in the page's colours, so nothing jumps when it appears.
-- On Wi-Fi, the titles on screen and the Home rows below are prepared before you get to them.
-- Smoothness mode swaps the live glass blur for a lighter look. It turns itself on in Low Power Mode, with Reduce Transparency, or when the phone gets warm.
-- Posters squish slightly when pressed, and pictures fade in faster.
+- Titles you've opened before open straight away.
+- Posters glide into the title page and back.
+- Title pages show the poster on a soft blurred background while they load.
+- On Wi-Fi, what's on screen is prepared before you tap it.
+- **Smoothness mode** swaps the glass blur for a lighter look.
+- The app is 69 MB instead of 83 MB (it leaves out a font iOS already has).
 
-### Data and size
+### Data
 
-- On mobile data the app only loads what you open. Preparing ahead waits for Wi-Fi.
-- The download is 69 MB instead of 83 MB. It leaves out a 16 MB subtitle font that iOS already has.
+- On mobile data, the app only loads what you open, if you turn that on.
 
 ### Streams
 
-- When the quality is about the same, English-only files are picked over dual-language ones like EN/IT.
+- When quality is about the same, English-only files are picked over dual-language ones like EN/IT.
 
-### Settings
+## Settings
 
-Under Settings > Layout > Performance:
+Everything this build adds is in one place: **Settings > Enhanced**.
 
-- **Smoothness mode**: the lighter look, for smoother scrolling.
-- **Turn on automatically**: in Low Power Mode, with Reduce Transparency, or when warm.
-- **On mobile data, only essentials**: no preparing ahead off Wi-Fi.
+- **Speed:** Smoothness mode, and loading only essentials on mobile data.
+- **Home:** turn the For You Home on or off, and pick language rows.
+- **Rows:** turn rows on or off and change their order, or let your taste order them.
+- **Shows that shape your picks** and **Not interested:** undo either one.
+- **Streaming services:** country (Global, USA or India), and which services show, in what order.
 
 ## Now in the original fork
 
-These started here and Luqman has since added them to his app:
+These started here, and Luqman has since added them to his app:
 
 - Sort, Filters and "Play best for this device" on the Streams page
 - No blurred strip at the top of pages
@@ -57,32 +94,10 @@ These started here and Luqman has since added them to his app:
     <td><img src="docs/fork-screenshots/tmdb-episode-ratings-before.jpg" width="260" alt="Episode ratings with IMDb and TMDB"></td>
     <td><img src="docs/fork-screenshots/imdb-episode-ratings.jpg" width="260" alt="Episode ratings with IMDb only"></td>
   </tr>
-  <tr>
-    <td align="center">Top of the page, before</td>
-    <td align="center">Top of the page, after</td>
-  </tr>
-  <tr>
-    <td><img src="docs/fork-screenshots/top-blur-before.jpg" width="260" alt="Blurred strip across the top"></td>
-    <td><img src="docs/fork-screenshots/top-blur-after.jpg" width="260" alt="Artwork sharp up to the top"></td>
-  </tr>
-  <tr>
-    <td align="center">Streams</td>
-    <td align="center">Filters</td>
-  </tr>
-  <tr>
-    <td><img src="docs/fork-screenshots/streams-list.jpg" width="260" alt="Streams list"></td>
-    <td><img src="docs/fork-screenshots/streams-filters.jpg" width="260" alt="Stream filters"></td>
-  </tr>
 </table>
 
-## Install
+## Credits
 
-Add this source to Feather, AltStore or SideStore and install **Nuvio Enhanced (IMDb)**:
-
-```
-https://raw.githubusercontent.com/lalith14/NuvioMobile-Enhanced/feather-source/source.json
-```
-
-The source also lists Nuvio TEST, which is only for trying fixes.
-
-You can also grab the IPA from [Releases](https://github.com/lalith14/NuvioMobile-Enhanced/releases/latest). It's unsigned, so sign it with the same certificate as your current Nuvio and install over it to keep your data.
+- [Luqman's Nuvio Enhanced](https://github.com/luqmanfadlli/NuvioMobile-Enhanced) and [Nuvio](https://github.com/NuvioMedia/NuvioMobile), which this is built on.
+- Discover and its filters are based on [VyseTV](https://vysetv.cc/) (GPL-3.0).
+- Titles, ratings and pictures from [TMDB](https://www.themoviedb.org) and [IMDb](https://www.imdb.com).

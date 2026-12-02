@@ -30,7 +30,7 @@ Prefer the IPA? Get it from [Releases](https://github.com/lalith14/NuvioMobile-E
 - **Top 10 movies today** and **Top 10 series today**, with a red TOP ribbon.
 - Your **streaming services** as app icons. Tap one for its own page: trending, originals, new, top rated, hidden gems and more.
 - Long-press any poster and pick **Not interested** to hide it.
-- Rows come from TMDB and refresh on their own.
+- Rows come from TMDB and refresh once a day, the first time you open the app.
 
 ### Discover
 

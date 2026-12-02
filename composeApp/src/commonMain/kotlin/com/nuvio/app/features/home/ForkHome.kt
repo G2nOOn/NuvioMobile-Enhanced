@@ -341,17 +341,18 @@ internal object ForkHome {
         log("Continue Watching set to posters (once)")
     }
 
-    /** How old the saved Home may get: your choice on Wi-Fi, double that on mobile data (max 6 h). */
-    private fun maxAgeMs(): Long {
-        val minutes = 30L // every 30 min on Wi-Fi
-        val onWifi = DownloadNetworkGuard.transportState.value
-        val factor = if (onWifi || !com.nuvio.app.core.ui.smooth.SmoothnessMode.mobileEssentialsOnly) 1 else 2
-        return (minutes * factor).coerceAtMost(360) * 60_000
-    }
+    /** The day (on the phone's clock) a time falls on, like 2026-12-03. */
+    private fun dayOf(ms: Long): String =
+        kotlin.time.Instant.fromEpochMilliseconds(ms).toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
 
     // ---------------------------------------------------------------- refresh
 
-    /** Called by Home. Rebuilds only when the saved Home is old, or your recent titles changed. */
+    /**
+     * Called by Home. Home is rebuilt once a day: the first time you open the app on a new day
+     * (Top 10 and the rest only change daily). Also when there's nothing saved, the app language
+     * changes, or you change a setting that needs it. What you watch during the day waits for
+     * tomorrow's rebuild, except the New episodes row, which is checked on its own.
+     */
     fun ensureFresh(seeds: List<ForkHomeSeed>, force: Boolean = false) {
         if (!enabled) return
         if (seeds.isNotEmpty()) recentSeeds = seeds
@@ -359,18 +360,22 @@ internal object ForkHome {
         val languages = languages()
         val key = seedKey(seeds, languages)
         val ageMs = nowMs() - snapshot.builtAtMs
-        val maxAge = maxAgeMs()
+        val today = dayOf(nowMs())
+        val builtDay = dayOf(snapshot.builtAtMs)
+        val newDay = builtDay != today
         val seedsChanged = key != snapshot.seedKey && !(seeds.isEmpty() && snapshot.seedKey.isNotEmpty())
         val outdated = snapshot.version < BuildVersion
-        val needed = force || snapshot.rows.isEmpty() || ageMs > maxAge || seedsChanged ||
-            language != snapshot.language || outdated
+        val needed = force || snapshot.rows.isEmpty() || newDay || language != snapshot.language || outdated
         if (!needed) {
             val seriesKey = seriesKeyOf(seriesProgress)
             if (seriesProgress.isNotEmpty() && seriesKey != snapshot.seriesKey) {
                 refreshNewEpisodes(seriesKey)
                 return
             }
-            log("check: saved Home is ${ageMs / 60000} min old (refresh after ${maxAge / 60000} min), nothing to do")
+            log(
+                "check: Home was built today ${ageMs / 60000} min ago, next rebuild tomorrow" +
+                    if (seedsChanged) " (new in your history: ${seeds.firstOrNull()?.name}, used then)" else "",
+            )
             return
         }
         val buildKey = "$key#$language"
@@ -381,10 +386,9 @@ internal object ForkHome {
             "rebuild: " + when {
                 force -> "asked"
                 snapshot.rows.isEmpty() -> "nothing saved yet"
-                seedsChanged -> "new in your history (${seeds.firstOrNull()?.name})"
                 language != snapshot.language -> "language changed"
                 outdated -> "saved Home is from an older version (rules ${snapshot.version} -> $BuildVersion)"
-                else -> "saved Home is ${ageMs / 60000} min old"
+                else -> "a new day (last built $builtDay)"
             },
         )
         if (snapshot.rows.isEmpty()) _state.value = _state.value.copy(loading = true)

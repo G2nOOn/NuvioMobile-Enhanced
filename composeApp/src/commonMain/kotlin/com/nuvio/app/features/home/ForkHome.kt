@@ -141,7 +141,7 @@ internal object ForkHome {
     private const val SnapshotKey = "fork_tmdb_home_snapshot_v1"
     private const val ImageBase = "https://image.tmdb.org/t/p/"
     /** Bump when the way Home is built changes (2: more streaming services, new Auto country). */
-    private const val BuildVersion = 7 // 3: owner's services; 4: Sun NXT; 5: ZEE5, New episodes; 6: Top 10 series, your languages; 7: Global/USA/India
+    private const val BuildVersion = 8 // 3: owner's services; 4: Sun NXT; 5: ZEE5, New episodes; 6: Top 10 series, your languages; 7: Global/USA/India; 8: Top 10 movies
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -439,6 +439,7 @@ internal object ForkHome {
 
         val trendingDay = async { list("trending/all/day", language) }
         val trendingSeriesDay = async { list("trending/tv/day", language, forcedType = "series") }
+        val trendingMoviesDay = async { list("trending/movie/day", language, forcedType = "movie") }
         val seriesWeek = async { list("trending/tv/week", language, forcedType = "series") }
         val nowPlaying = async { list("movie/now_playing", language, forcedType = "movie") }
         val topRatedTv = async { list("tv/top_rated", language, forcedType = "series") }
@@ -549,12 +550,14 @@ internal object ForkHome {
         if (tasteGenres.isNotEmpty()) log("genre order: ${genreRows.joinToString { it.title }}")
 
         val trending = trendingDay.await()
+        // Movies only (the series have their own Top 10); the hero still mixes both.
         val top10 = ForkHomeRow(
             key = "top10",
-            title = "Top 10 today",
+            title = "Top 10 movies today",
             style = ForkHomeRowStyle.Top10,
-            titles = trending.take(10),
+            titles = trendingMoviesDay.await().take(10),
         )
+        log("top 10 movies: ${top10.titles.take(3).joinToString { it.name }}…")
         val servicesRow = ForkHomeRow(
             key = "services",
             title = "Streaming services",
@@ -662,13 +665,8 @@ internal object ForkHome {
         val visible = mixed.filter { it.visible(blocked.first, blocked.second) }.map { it.toMeta(heroImages = false) }
         val more = results.any { (_, pages) -> page < pages }
         log(
-            "service ${query.providerId}/${query.region} ${query.type} " +
-                listOfNotNull(
-                    if (query.gems) "gems" else query.sort,
-                    query.genre, query.language, query.minRating?.let { "$it+" },
-                    if (query.yearFrom != null || query.yearTo != null) "${query.yearFrom ?: ""}-${query.yearTo ?: ""}" else null,
-                    "originals".takeIf { query.originals },
-                ).joinToString(" ") +
+            "${if (query.streamingOn.isEmpty() && !query.originals) "discover" else "service ${query.providerId}/${query.region}"} " +
+                "[${query.describe()}]" +
                 " page $page: ${visible.size} titles${if (mixed.size != visible.size) " (${mixed.size - visible.size} hidden)" else ""}" +
                 (if (more) ", more" else ", end"),
         )
@@ -703,6 +701,40 @@ internal object ForkHome {
             }
         }.awaitAll()
         if (counts.any { it == null }) null else counts.sumOf { it ?: 0 }
+    }
+
+    /** People for Discover's "Cast & crew" filter. Debug: "discover person search: ...". */
+    suspend fun searchPeople(name: String): List<ForkPersonHit> {
+        val apiKey = TmdbSettingsRepository.effectiveApiKey().takeIf(String::isNotBlank) ?: return emptyList()
+        val url = buildTmdbUrl("search/person", apiKey, mapOf("query" to name, "include_adult" to "false"))
+        val hits = limit.withPermit {
+            runCatching {
+                val text = httpGetText(url)
+                kotlinx.coroutines.withContext(Dispatchers.Default) { json.decodeFromString<TmdbNamedList>(text).results }
+            }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrNull()
+        }.orEmpty()
+        log("discover person search '$name': ${hits.take(6).joinToString { "${it.name} (${it.department ?: "?"})" }.ifEmpty { "none" }}")
+        return hits.take(6).map { ForkPersonHit(it.id, it.name, it.department) }
+    }
+
+    /** TMDB's id for a Discover theme (a keyword) or studio (a company), by its name. */
+    suspend fun lookUpTheme(theme: ForkDiscoverTheme): Int? {
+        val apiKey = TmdbSettingsRepository.effectiveApiKey().takeIf(String::isNotBlank) ?: return null
+        val endpoint = if (theme.studio) "search/company" else "search/keyword"
+        val url = buildTmdbUrl(endpoint, apiKey, mapOf("query" to theme.search))
+        val hits = limit.withPermit {
+            runCatching {
+                val text = httpGetText(url)
+                kotlinx.coroutines.withContext(Dispatchers.Default) { json.decodeFromString<TmdbNamedList>(text).results }
+            }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrNull()
+        } ?: return null
+        val hit = hits.firstOrNull { it.name.equals(theme.search, ignoreCase = true) } ?: hits.firstOrNull()
+        log("discover theme ${theme.label}: '${theme.search}' -> ${hit?.let { "${it.name} #${it.id}" } ?: "not found"}")
+        return hit?.id
     }
 
     private suspend fun cachedPage(
@@ -1051,6 +1083,28 @@ internal data class ForkServiceQuery(
     val providers: List<Int>? = null,
     /** Off (default): only English and your languages, unless a language is picked. */
     val anyLanguage: Boolean = false,
+    // ---- Discover's in-depth filters (all optional; older saved queries just lack them)
+    /** Genres to leave out (ForkFilterGenre keys). */
+    val excludeGenres: List<String> = emptyList(),
+    /** Minutes (an episode's, for series). */
+    val runtimeMin: Int? = null,
+    val runtimeMax: Int? = null,
+    /** Countries the title comes from (ISO codes): any of them. */
+    val countries: List<String> = emptyList(),
+    /** US age ratings (movies only): any of them. */
+    val certifications: List<String> = emptyList(),
+    /** How a movie was released (TMDB release types 1-6, movies only). */
+    val releaseTypes: List<Int> = emptyList(),
+    /** Series status (TMDB 0-5, series only). */
+    val tvStatus: List<Int> = emptyList(),
+    /** Series kind (TMDB 0-6, series only). */
+    val tvTypes: List<Int> = emptyList(),
+    /** Themes and studios (ForkDiscoverTheme keys), looked up on TMDB once and saved. */
+    val themes: List<String> = emptyList(),
+    /** Cast or crew (movies only). */
+    val people: List<ForkPerson> = emptyList(),
+    /** Hides titles you've watched (done on the phone, not by TMDB). */
+    val hideWatched: Boolean = false,
 ) {
     val streamingOn: List<Int> get() = providers ?: listOf(providerId)
 
@@ -1062,13 +1116,25 @@ internal data class ForkServiceQuery(
             (if (hasRating) 1 else 0) +
             (if (minVotes != null) 1 else 0) +
             (if (language != null) 1 else 0) +
-            (providers?.size ?: 0)
+            (providers?.size ?: 0) +
+            excludeGenres.size + (if (runtimeMin != null || runtimeMax != null) 1 else 0) +
+            countries.size + certifications.size + releaseTypes.size + tvStatus.size + tvTypes.size +
+            themes.size + people.size + (if (hideWatched) 1 else 0)
+
+    /** Set filters that only TMDB's movie side understands (series are then left out). */
+    val movieOnly: Boolean
+        get() = certifications.isNotEmpty() || releaseTypes.isNotEmpty() || people.isNotEmpty() || sort == "revenue"
+
+    /** Set filters that only the series side understands (movies are then left out). */
+    val seriesOnly: Boolean get() = tvStatus.isNotEmpty() || tvTypes.isNotEmpty()
 
     val hasRating: Boolean get() = (minRating ?: 0.0) > 0.0 || (maxRating ?: 10.0) < 10.0
 
     /** TMDB discover parameters for "series" or "movie", or null when this query can't apply. */
     fun params(type: String): Map<String, String>? {
         val isTv = type == "series"
+        if (isTv && movieOnly) return null
+        if (!isTv && seriesOnly) return null
         val p = linkedMapOf<String, String>()
         if (originals) {
             val network = ForkServiceNetworks[providerId] ?: return null
@@ -1106,6 +1172,20 @@ internal data class ForkServiceQuery(
                 p["sort_by"] = "$dateField.asc"
                 autoVotes = 50
             }
+            // Discover's extra sorts.
+            sort == "za" -> {
+                p["sort_by"] = if (isTv) "name.desc" else "title.desc"
+                autoVotes = 50
+            }
+            sort == "lowest" -> {
+                p["sort_by"] = "vote_average.asc"
+                autoVotes = 300
+            }
+            sort == "revenue" -> p["sort_by"] = "revenue.desc" // movies only (see movieOnly)
+            sort == "least" -> {
+                p["sort_by"] = "popularity.asc"
+                autoVotes = 20
+            }
             else -> p["sort_by"] = "popularity.desc"
         }
         genre?.let { key ->
@@ -1142,6 +1222,30 @@ internal data class ForkServiceQuery(
         if (until != null) p["$dateField.lte"] = until
         val votes = minVotes ?: autoVotes
         if (votes > 0) p["vote_count.gte"] = votes.toString()
+        if (excludeGenres.isNotEmpty()) {
+            val ids = excludeGenres.mapNotNull { key -> ForkFilterGenres.firstOrNull { it.key == key }?.let { if (isTv) it.series else it.movie } }
+                .flatMap { it.split("|") }
+                .distinct()
+            if (ids.isNotEmpty()) p["without_genres"] = ids.joinToString(",")
+        }
+        runtimeMin?.let { p["with_runtime.gte"] = it.toString() }
+        runtimeMax?.let { p["with_runtime.lte"] = it.toString() }
+        if (countries.isNotEmpty()) p["with_origin_country"] = countries.joinToString("|")
+        if (certifications.isNotEmpty()) {
+            p["certification_country"] = "US"
+            p["certification"] = certifications.joinToString("|")
+        }
+        if (releaseTypes.isNotEmpty()) p["with_release_type"] = releaseTypes.joinToString("|")
+        if (tvStatus.isNotEmpty()) p["with_status"] = tvStatus.joinToString("|")
+        if (tvTypes.isNotEmpty()) p["with_type"] = tvTypes.joinToString("|")
+        if (people.isNotEmpty()) p["with_people"] = people.joinToString("|") { it.id.toString() }
+        if (themes.isNotEmpty()) {
+            val picked = themes.mapNotNull { key -> ForkDiscoverThemes.firstOrNull { it.key == key } }
+            val keywords = picked.filter { !it.studio }.mapNotNull { ForkDiscoverThemeIds.idOf(it) }
+            val studios = picked.filter { it.studio }.mapNotNull { ForkDiscoverThemeIds.idOf(it) }
+            if (keywords.isNotEmpty()) p["with_keywords"] = keywords.joinToString("|")
+            if (studios.isNotEmpty()) p["with_companies"] = studios.joinToString("|")
+        }
         return p
     }
 
@@ -1155,6 +1259,23 @@ internal data class ForkServiceQuery(
         )
     }
 }
+
+@Serializable
+internal data class TmdbNamedList(val results: List<TmdbNamed> = emptyList())
+
+@Serializable
+internal data class TmdbNamed(
+    val id: Int,
+    val name: String = "",
+    @SerialName("known_for_department") val department: String? = null,
+)
+
+/** A search result in Discover's "Cast & crew" filter. */
+internal data class ForkPersonHit(val id: Int, val name: String, val department: String?)
+
+/** A person picked in Discover's "Cast & crew" filter. */
+@Serializable
+internal data class ForkPerson(val id: Int, val name: String)
 
 private fun todayIso(): String = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
 

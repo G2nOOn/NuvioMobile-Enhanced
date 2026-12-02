@@ -64,7 +64,7 @@ internal data class ForkHomeSlot(val key: String, val label: String)
 /** Every kind of Home row, in the default order. Language rows count as one ("languages"). */
 internal val ForkHomeSlots = listOf(
     ForkHomeSlot("new_episodes", "New episodes"),
-    ForkHomeSlot("top10", "Top 10 today"),
+    ForkHomeSlot("top10", "Top 10 movies today"),
     ForkHomeSlot("top10_series", "Top 10 series today"),
     ForkHomeSlot("because_1", "Because you watched (latest)"),
     ForkHomeSlot("picked", "Picked for you"),

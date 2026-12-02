@@ -97,7 +97,7 @@ private data class ServiceRowSpec(val key: String, val title: String, val query:
 /**
  * A streaming service's page: Trending, its originals, New, Top rated, Hidden gems, your
  * languages and a row per genre, for series, movies or both. Rows load as you scroll to them.
- * "See all" opens a grid with filters. Which rows show, and their order: Settings > Enhanced.
+ * "See all" opens a grid with sorts (Filters live in the Search tab's Discover). Which rows show, and their order: Settings > Enhanced.
  */
 @Composable
 internal fun ForkServiceScreen(
@@ -108,7 +108,6 @@ internal fun ForkServiceScreen(
     onOpenMeta: (MetaPreview) -> Unit,
 ) {
     var type by rememberSaveable(providerId) { mutableStateOf("all") }
-    var showFilters by remember { mutableStateOf(false) }
     val prefs = ForkHomePrefsStore.prefs
     val useNativeNavigation = LocalUseNativeNavigation.current
     val logo = remember(providerId) { ForkHome.allServices.firstOrNull { it.id == providerId }?.logo }
@@ -183,7 +182,6 @@ internal fun ForkServiceScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f),
                         )
-                        FiltersButton(count = 0) { showFilters = true }
                     }
                     Row(
                         modifier = Modifier.padding(start = 16.dp, top = 12.dp),
@@ -205,16 +203,6 @@ internal fun ForkServiceScreen(
             }
         }
         if (!useNativeNavigation) ForkBackButton(onBack, Modifier.align(Alignment.TopStart))
-    }
-    if (showFilters) {
-        ForkFilterSheet(
-            initial = ForkServiceQuery(providerId = providerId, region = region, type = type),
-            onApply = { query ->
-                showFilters = false
-                ForkHome.openServiceGrid("$name: results", query)
-            },
-            onDismiss = { showFilters = false },
-        )
     }
 }
 
@@ -261,7 +249,7 @@ private fun ForkServiceRow(
 
 // ------------------------------------------------------------------------ "See all" grid
 
-/** Every title for one row, page after page, with filters you can change. */
+/** Every title for one row, page after page, with Vyse's sorts and "Hide watched". */
 @Composable
 internal fun ForkServiceGridScreen(
     title: String,
@@ -271,7 +259,6 @@ internal fun ForkServiceGridScreen(
 ) {
     var query by remember { mutableStateOf(initial) }
     var hideWatched by rememberSaveable { mutableStateOf(false) }
-    var showFilters by remember { mutableStateOf(false) }
     val items = remember(query) { mutableStateListOf<MetaPreview>() }
     var page by remember(query) { mutableIntStateOf(0) }
     var hasMore by remember(query) { mutableStateOf(true) }
@@ -339,7 +326,6 @@ internal fun ForkServiceGridScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        FiltersButton(count = query.activeFilters) { showFilters = true }
                         Chip(label = "Hide watched", selected = hideWatched, onClick = { hideWatched = !hideWatched })
                     }
                     // Vyse's sort bar.
@@ -380,17 +366,6 @@ internal fun ForkServiceGridScreen(
             }
         }
         if (!useNativeNavigation) ForkBackButton(onBack, Modifier.align(Alignment.TopStart))
-    }
-    if (showFilters) {
-        ForkFilterSheet(
-            initial = query,
-            onApply = { next ->
-                showFilters = false
-                query = next
-            },
-            onDismiss = { showFilters = false },
-            applyOnDismiss = true,
-        )
     }
 }
 

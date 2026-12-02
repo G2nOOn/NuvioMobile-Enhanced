@@ -75,6 +75,7 @@ import com.nuvio.app.features.home.components.HomeSkeletonRow
 import com.nuvio.app.features.home.components.rememberPosterGridColumnCount
 import com.nuvio.app.features.watched.WatchedRepository
 import kotlinx.coroutines.delay
+import com.nuvio.app.features.home.forkDiscoverContent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -146,6 +147,14 @@ fun SearchScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var lastRequestedQuery by rememberSaveable { mutableStateOf<String?>(null) }
     var observedOfflineState by remember { mutableStateOf(false) }
+    // Fork: Vyse's Discover (all of TMDB) in place of the addon Discover, with a switch back.
+    val forkDiscoverUi by com.nuvio.app.features.home.ForkDiscover.state.collectAsStateWithLifecycle()
+    val forkTmdbDiscover = com.nuvio.app.features.home.ForkHome.enabled &&
+        com.nuvio.app.features.home.ForkDiscover.source == "tmdb"
+    var forkFiltersOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(forkTmdbDiscover) {
+        if (forkTmdbDiscover) com.nuvio.app.features.home.ForkDiscover.start()
+    }
     val discoverInFocus by remember(query, listState) {
         derivedStateOf {
             query.isBlank() && listState.firstVisibleItemIndex > 0
@@ -185,8 +194,21 @@ fun SearchScreen(
         }
     }
 
-    ScreenActivityEffect(listState, query, discoverUiState.canLoadMore, discoverUiState.isLoading) { screenActive ->
-        if (!screenActive || query.isNotBlank()) return@ScreenActivityEffect
+    // Fork: next TMDB Discover page when you near the end.
+    ScreenActivityEffect(listState, query, forkTmdbDiscover) { screenActive ->
+        if (!screenActive || query.isNotBlank() || !forkTmdbDiscover) return@ScreenActivityEffect
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            (lastVisible >= layoutInfo.totalItemsCount - 4) to layoutInfo.totalItemsCount
+        }
+            .distinctUntilChanged()
+            .filter { it.first }
+            .collect { com.nuvio.app.features.home.ForkDiscover.loadMore() }
+    }
+
+    ScreenActivityEffect(listState, query, discoverUiState.canLoadMore, discoverUiState.isLoading, forkTmdbDiscover) { screenActive ->
+        if (!screenActive || query.isNotBlank() || forkTmdbDiscover) return@ScreenActivityEffect
 
         snapshotFlow { listState.layoutInfo }
             .map { layoutInfo ->
@@ -241,6 +263,16 @@ fun SearchScreen(
             NetworkCondition.Checking,
             -> Unit
         }
+    }
+
+    if (forkFiltersOpen) {
+        com.nuvio.app.features.home.ForkFilterSheet(
+            initial = forkDiscoverUi.query,
+            total = forkDiscoverUi.total,
+            busy = forkDiscoverUi.reloading || forkDiscoverUi.initialLoading,
+            onChange = com.nuvio.app.features.home.ForkDiscover::update,
+            onDismiss = { forkFiltersOpen = false },
+        )
     }
 
     BoxWithConstraints(
@@ -324,7 +356,14 @@ fun SearchScreen(
                     androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(14.dp))
                     }
                     }
-                    if (query.isBlank()) {
+                    if (query.isBlank() && com.nuvio.app.features.home.ForkHome.enabled) {
+                        com.nuvio.app.features.home.ForkDiscoverSourceBar(
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 8.dp, bottom = if (forkTmdbDiscover) 12.dp else 0.dp),
+                        )
+                    }
+                    if (query.isBlank() && !forkTmdbDiscover) {
                         DiscoverFilterRow(
                             state = discoverUiState,
                             modifier = Modifier
@@ -355,7 +394,17 @@ fun SearchScreen(
                             )
                         }
                     }
-                    discoverContent(
+                    if (forkTmdbDiscover) {
+                        forkDiscoverContent(
+                            ui = forkDiscoverUi,
+                            columns = discoverColumns,
+                            watchedKeys = watchedUiState.watchedKeys,
+                            fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
+                            onOpenFilters = { forkFiltersOpen = true },
+                            onPosterClick = onPosterClick,
+                            onPosterLongClick = onPosterLongClick,
+                        )
+                    } else discoverContent(
                         state = discoverUiState,
                         isSourceLoading = addonManifestsLoading,
                         columns = discoverColumns,

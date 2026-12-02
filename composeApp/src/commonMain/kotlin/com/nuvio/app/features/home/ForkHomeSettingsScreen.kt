@@ -239,7 +239,7 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                         SettingsChipRow(
                             title = "Country",
                             description = "Which country's catalog the service pages show. Auto: each service's " +
-                                "biggest country (JioHotstar and SonyLIV use India).",
+                                "biggest country (JioHotstar, SonyLIV and Sun NXT use India).",
                             isTablet = isTablet,
                         ) {
                             Chip(

@@ -134,7 +134,7 @@ internal object ForkHome {
     private const val SnapshotKey = "fork_tmdb_home_snapshot_v1"
     private const val ImageBase = "https://image.tmdb.org/t/p/"
     /** Bump when the way Home is built changes (2: more streaming services, new Auto country). */
-    private const val BuildVersion = 3 // 3: only the owner's 12 streaming services
+    private const val BuildVersion = 4 // 3: only the owner's streaming services; 4: + Sun NXT
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

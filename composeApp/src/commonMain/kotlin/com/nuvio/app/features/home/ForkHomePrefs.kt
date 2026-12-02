@@ -260,7 +260,7 @@ internal object ForkTop10Style {
 /** One of the owner's streaming services: TMDB provider ids, and names it may go by (normalised). */
 internal data class ForkWantedService(val name: String, val ids: Set<Int>, val names: Set<String>)
 
-/** The only services shown, in this order (the owner's list, 2 Dec). */
+/** The only services shown, in this order (the owner's list, 2 Dec; Sun NXT added 2 Dec). */
 internal val ForkWantedServices = listOf(
     ForkWantedService("Netflix", setOf(8), setOf("netflix")),
     ForkWantedService("Prime Video", setOf(9, 119), setOf("amazonprimevideo", "primevideo")),
@@ -272,6 +272,7 @@ internal val ForkWantedServices = listOf(
     ForkWantedService("Peacock", setOf(386), setOf("peacock", "peacockpremium")),
     ForkWantedService("Hotstar", setOf(122), setOf("hotstar", "disneyplushotstar")),
     ForkWantedService("SonyLIV", setOf(237), setOf("sonyliv")),
+    ForkWantedService("Sun NXT", setOf(309), setOf("sunnxt")),
     ForkWantedService("Apple TV+", setOf(350), setOf("appletvplus")),
     ForkWantedService("Crunchyroll", setOf(283), setOf("crunchyroll")),
 )

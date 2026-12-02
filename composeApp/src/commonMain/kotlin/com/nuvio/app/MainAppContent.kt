@@ -46,6 +46,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.compose.runtime.SideEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
@@ -264,9 +268,7 @@ internal fun MainAppContent(
                 onLocalPop = if (posterNavigationEnabled) posterNavigation::clear else null,
             )
         }
-        androidx.compose.runtime.SideEffect { // Fork: lets Home open streaming service pages
-            com.nuvio.app.features.home.ForkHome.openRoute = { navController.navigate(it) }
-        }
+        ForkPageOpener(navController, "${initialTab.name}/${initialRoute::class.simpleName}")
         val appUpdaterController = rememberAppUpdaterController()
         if (ownsAppRuntime) {
             remember {
@@ -2525,3 +2527,26 @@ private fun AppRoute?.drawsUnderVerticalBar(selectedTab: AppScreenTab): Boolean 
         is TabsRoute -> selectedTab == AppScreenTab.Home || selectedTab == AppScreenTab.Library
         else -> false
     }
+
+// Fork: lets Home open streaming service pages. On iPhone every tab (and every pushed page)
+// is its own copy of the app screen, so only the copy on screen (resumed) may own the opener;
+// before, the last tab built (Settings) won and service pages opened in the Settings tab.
+// Kept in its own small composable so screen changes don't recompose the whole app.
+@Composable
+private fun ForkPageOpener(navController: NuvioNavigator, owner: String) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val onScreen = lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    SideEffect {
+        val home = com.nuvio.app.features.home.ForkHome
+        if (onScreen || home.openRoute == null) {
+            home.openRoute = { route ->
+                home.log("open page ${route.entityKind} '${route.entityName}' on $owner")
+                navController.navigate(route)
+            }
+            if (home.openRouteOwner != owner) {
+                home.openRouteOwner = owner
+                home.log("page opener now: $owner (on screen=$onScreen)")
+            }
+        }
+    }
+}

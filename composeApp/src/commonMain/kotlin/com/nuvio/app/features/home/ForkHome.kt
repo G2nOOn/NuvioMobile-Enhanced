@@ -157,6 +157,9 @@ internal object ForkHome {
     /** Set by the app shell: opens a streaming service page. */
     var openRoute: ((EntityBrowseRoute) -> Unit)? = null
 
+    /** Which screen copy owns [openRoute] (for the log). */
+    var openRouteOwner: String? = null
+
     private var snapshot: ForkHomeSnapshot = loadSnapshot()
     private val _state = MutableStateFlow(snapshot.toUi(loading = false))
     val state: StateFlow<ForkHomeUi> = _state.asStateFlow()

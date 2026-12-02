@@ -310,7 +310,16 @@ internal object ForkDiscover {
     /** Rows already faded in for this result set (scrolling back doesn't replay it). */
     private val shownRows = HashSet<String>()
 
-    fun firstShow(key: String): Boolean = shownRows.add(key)
+    private var shownGeneration = -1
+
+    fun firstShow(key: String): Boolean {
+        val generation = key.substringBefore('/').toIntOrNull() ?: -1
+        if (generation != shownGeneration) {
+            shownRows.clear() // a new result set: forget the old one's rows
+            shownGeneration = generation
+        }
+        return shownRows.add(key)
+    }
 }
 
 // ------------------------------------------------------------------------ UI
@@ -342,6 +351,9 @@ internal fun LazyListScope.forkDiscoverContent(
     onPosterLongClick: ((MetaPreview) -> Unit)?,
 ) {
     val q = ui.query
+    // Open like Home does: swap the TMDB id for the IMDb id first, so streams, progress and
+    // watched marks all match the rest of the app.
+    val open: ((MetaPreview) -> Unit)? = onPosterClick?.let { click -> { meta -> ForkHome.open(meta, click) } }
     item(key = "fork_discover_head") {
         Column(modifier = Modifier.padding(horizontal = 16.dp)) {
             DiscoverSubtitle(total = ui.total, type = q.type)
@@ -413,15 +425,22 @@ internal fun LazyListScope.forkDiscoverContent(
                 rowItems.forEach { DetailsIdWarmupEffect(it) }
                 FadeSlideIn(key = "${ui.generation}/$rowIndex", delayMs = (rowIndex % 6) * 60) {
                     val dim by animateFloatAsState(if (ui.reloading) 0.35f else 1f, tween(220))
+                    // TMDB-id cards: add their keys when the IMDb id is known watched, so the
+                    // watched mark shows here as it does on Home.
+                    val rowWatchedKeys = remember(rowItems, watchedKeys, fullyWatchedSeriesKeys) {
+                        watchedKeys + rowItems
+                            .filter { forkIsWatched(it, watchedKeys, fullyWatchedSeriesKeys) }
+                            .flatMap { com.nuvio.app.features.watched.watchedItemKeys(type = it.type, id = it.id) }
+                    }
                     PosterGridRow(
                         items = rowItems,
                         columns = columns,
                         modifier = Modifier
                             .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
                             .graphicsLayer { alpha = dim },
-                        watchedKeys = watchedKeys,
+                        watchedKeys = rowWatchedKeys,
                         fullyWatchedSeriesKeys = fullyWatchedSeriesKeys,
-                        onPosterClick = onPosterClick,
+                        onPosterClick = open,
                         onPosterLongClick = onPosterLongClick,
                     )
                 }

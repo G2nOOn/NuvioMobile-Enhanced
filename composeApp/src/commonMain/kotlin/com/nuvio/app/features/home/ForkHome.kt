@@ -107,6 +107,8 @@ internal data class ForkHomeSnapshot(
     val builtAtMs: Long = 0L,
     val language: String = "",
     val seedKey: String = "",
+    /** The series and furthest episodes New episodes was worked out from. */
+    val seriesKey: String = "",
     val seeds: List<ForkHomeSeed> = emptyList(),
     val hero: List<ForkHomeTitle> = emptyList(),
     val rows: List<ForkHomeRow> = emptyList(),
@@ -249,23 +251,62 @@ internal object ForkHome {
         return seeds.values.filter { it.name.isNotBlank() }.take(12)
     }
 
-    /** Series you've been watching, each with the furthest episode watched (newest first). */
-    fun seriesFrom(progress: List<WatchProgressEntry>): List<ForkSeriesProgress> =
-        progress
+    /**
+     * Series you've been watching, each with the furthest episode watched (newest first). Uses
+     * your watched episodes too: a show you've caught up on often has no progress entry left, and
+     * that's exactly the show a new episode is for.
+     */
+    fun seriesFrom(progress: List<WatchProgressEntry>, watched: List<WatchedItem> = emptyList()): List<ForkSeriesProgress> {
+        val fromProgress = progress
             .filter { it.seasonNumber != null && it.episodeNumber != null && it.parentMetaId.isNotBlank() }
-            .groupBy { it.parentMetaId }
+            .map { ForkSeriesProgress(it.parentMetaId, it.title, it.seasonNumber ?: 0, it.episodeNumber ?: 0, it.lastUpdatedEpochMs) }
+        val fromWatched = watched
+            .filter { it.season != null && it.episode != null && it.id.isNotBlank() && (it.season ?: 0) > 0 }
+            .map { ForkSeriesProgress(it.id, it.name, it.season ?: 0, it.episode ?: 0, it.markedAtEpochMs) }
+        return (fromProgress + fromWatched)
+            .groupBy { it.id }
             .map { (id, entries) ->
-                val furthest = entries.maxWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }))
+                val furthest = entries.maxWith(compareBy({ it.season }, { it.episode }))
                 ForkSeriesProgress(
                     id = id,
-                    name = furthest.title,
-                    season = furthest.seasonNumber ?: 0,
-                    episode = furthest.episodeNumber ?: 0,
-                    watchedAtMs = entries.maxOf { it.lastUpdatedEpochMs },
+                    name = entries.firstOrNull { it.name.isNotBlank() }?.name ?: furthest.name,
+                    season = furthest.season,
+                    episode = furthest.episode,
+                    watchedAtMs = entries.maxOf { it.watchedAtMs },
                 )
             }
+            .filter { it.name.isNotBlank() }
             .sortedByDescending { it.watchedAtMs }
             .take(15)
+    }
+
+    private fun seriesKeyOf(series: List<ForkSeriesProgress>): String =
+        series.joinToString("|") { "${it.id}:${it.season}x${it.episode}" }
+
+    private var episodesJob: kotlinx.coroutines.Job? = null
+
+    /** Only the New episodes row, when what you've watched changed but the rest of Home is fresh. */
+    private fun refreshNewEpisodes(key: String) {
+        if (episodesJob?.isActive == true || buildJob?.isActive == true) return
+        log("new episodes: your watched episodes changed, checking again (${seriesProgress.size} series)")
+        episodesJob = scope.launch {
+            val today = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
+            val titles = runCatching { newEpisodes(today) }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                .getOrNull() ?: return@launch
+            if (buildJob?.isActive == true) return@launch // a full rebuild will include it
+            val row = ForkHomeRow(key = "new_episodes", title = "New episodes", style = ForkHomeRowStyle.NewEpisodes, titles = titles)
+            val rows = if (snapshot.rows.any { it.key == row.key }) {
+                snapshot.rows.map { if (it.key == row.key) row else it }
+            } else {
+                listOf(row) + snapshot.rows
+            }
+            snapshot = snapshot.copy(rows = rows, seriesKey = key)
+            saveSnapshot(snapshot)
+            _state.value = snapshot.toUi(loading = false)
+            log("new episodes: row now has ${titles.size}${titles.takeIf { it.isNotEmpty() }?.let { ": " + it.joinToString { t -> "${t.name} ${t.badge}" } } ?: ""}")
+        }
+    }
 
     /** Set by Home from your watch history; read when Home is rebuilt. */
     var seriesProgress: List<ForkSeriesProgress> = emptyList()
@@ -324,6 +365,11 @@ internal object ForkHome {
         val needed = force || snapshot.rows.isEmpty() || ageMs > maxAge || seedsChanged ||
             language != snapshot.language || outdated
         if (!needed) {
+            val seriesKey = seriesKeyOf(seriesProgress)
+            if (seriesProgress.isNotEmpty() && seriesKey != snapshot.seriesKey) {
+                refreshNewEpisodes(seriesKey)
+                return
+            }
             log("check: saved Home is ${ageMs / 60000} min old (refresh after ${maxAge / 60000} min), nothing to do")
             return
         }
@@ -346,7 +392,11 @@ internal object ForkHome {
         buildJob = scope.launch {
             val started = nowMs()
             val built = runCatching { build(seeds, language, languages) }
-                .onFailure { log("rebuild failed: ${it.message}") }
+                .onFailure {
+                    // A newer rebuild replaced this one: not a failure, and it owns the state now.
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    log("rebuild failed: ${it.message}")
+                }
                 .getOrNull()
             rebuilding = false
             if (built != null && built.rows.isNotEmpty()) {
@@ -378,10 +428,13 @@ internal object ForkHome {
         DetailsWarmup.onPreviewOpening(meta)
         mainScope.launch {
             val tmdbId = meta.id.removePrefix("tmdb:").toIntOrNull()
+            // At most 6 s: a stuck lookup used to leave every later tap ignored ("opening").
             val imdb = tmdbId?.let {
-                runCatching { TmdbService.tmdbToImdb(tmdbId = it, mediaType = meta.type) }.getOrNull()
+                kotlinx.coroutines.withTimeoutOrNull(6_000) {
+                    runCatching { TmdbService.tmdbToImdb(tmdbId = it, mediaType = meta.type) }.getOrNull()
+                }
             }
-            DetailsWarmup.rememberImdbId(meta.type, meta.id, imdb)
+            if (imdb != null) DetailsWarmup.rememberImdbId(meta.type, meta.id, imdb)
             opening = false
             log("open ${meta.name}: ${if (imdb != null) "IMDb id looked up" else "no IMDb id, opening with TMDB id"}")
             open(meta.copy(id = imdb?.takeIf { it.startsWith("tt") } ?: meta.id))
@@ -431,6 +484,7 @@ internal object ForkHome {
         languages: List<String>,
     ): ForkHomeSnapshot = coroutineScope {
         val seeds = usableSeeds(allSeeds)
+        val seriesKey = seriesKeyOf(seriesProgress) // what New episodes below is worked out from
         val now = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
         val today = now.date.toString()
         val dailyPage = (now.date.dayOfYear % 4) + 1
@@ -627,6 +681,7 @@ internal object ForkHome {
             builtAtMs = nowMs(),
             language = language,
             seedKey = seedKey(allSeeds, languages),
+            seriesKey = seriesKey,
             seeds = allSeeds,
             hero = hero,
             rows = rows,
@@ -1125,6 +1180,9 @@ internal data class ForkServiceQuery(
     val movieOnly: Boolean
         get() = certifications.isNotEmpty() || releaseTypes.isNotEmpty() || people.isNotEmpty() || sort == "revenue"
 
+    /** A country or person is picked, so "your languages" (the default) is not applied. */
+    val languageDefaultOff: Boolean get() = countries.isNotEmpty() || people.isNotEmpty()
+
     /** Set filters that only the series side understands (movies are then left out). */
     val seriesOnly: Boolean get() = tvStatus.isNotEmpty() || tvTypes.isNotEmpty()
 
@@ -1203,6 +1261,9 @@ internal data class ForkServiceQuery(
         when {
             language != null -> p["with_original_language"] = language
             anyLanguage || p.containsKey("with_original_language") -> Unit
+            // A country or person you picked wins over the "your languages" default (Korea + English
+            // only would find almost nothing).
+            languageDefaultOff -> Unit
             else -> p["with_original_language"] = ForkHome.myLanguagesParam()
         }
         minRating?.takeIf { it > 0 }?.let {

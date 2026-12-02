@@ -75,11 +75,12 @@ internal fun HomeUiState.withForkHome(fork: ForkHomeUi): HomeUiState =
 internal fun ForkHomeRefreshEffect(progress: List<WatchProgressEntry>, watched: List<WatchedItem>) {
     if (!ForkHome.enabled) return
     val seeds = remember(progress, watched) { ForkHome.seedsFrom(progress, watched) }
-    val series = remember(progress) { ForkHome.seriesFrom(progress) }
+    val series = remember(progress, watched) { ForkHome.seriesFrom(progress, watched) }
     androidx.compose.runtime.SideEffect { ForkHome.seriesProgress = series }
     val latestSeeds by rememberUpdatedState(seeds)
     LaunchedEffect(Unit) { ForkHome.applyPosterDefaultsOnce() }
-    LaunchedEffect(seeds.take(3).map { it.id }) {
+    // Also checks again when the furthest watched episode of a show changes (New episodes).
+    LaunchedEffect(seeds.take(3).map { it.id }, series.take(5).map { "${it.id}:${it.season}x${it.episode}" }) {
         // History loads in steps at launch; wait for it to settle.
         delay(1500)
         // Then check every few minutes. It only downloads when the saved Home is older than your

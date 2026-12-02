@@ -396,6 +396,7 @@ private fun FilterPanel(query: ForkServiceQuery, onChanged: (ForkServiceQuery) -
             label = when {
                 q.language != null -> VyseLanguages.firstOrNull { it.first == q.language }?.second ?: q.language.uppercase()
                 q.anyLanguage -> "Any language"
+                q.languageDefaultOff -> "Any language (country or person picked)"
                 else -> mine
             },
             active = q.language != null || q.anyLanguage,

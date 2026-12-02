@@ -173,8 +173,9 @@ fun SearchScreen(
     }
     val addonManifestsLoading = addonsUiState.addons.hasPendingEnabledManifests()
 
-    ScreenActivityEffect(addonRefreshKey, homeCatalogSettingsUiState.hideUnreleasedContent) { screenActive ->
-        if (!screenActive) return@ScreenActivityEffect
+    ScreenActivityEffect(addonRefreshKey, homeCatalogSettingsUiState.hideUnreleasedContent, forkTmdbDiscover) { screenActive ->
+        // Fork: the addon Discover loads only when it's the one showing.
+        if (!screenActive || forkTmdbDiscover) return@ScreenActivityEffect
         SearchRepository.refreshDiscover(addonsUiState.addons)
     }
 
@@ -245,7 +246,10 @@ fun SearchScreen(
                 observedOfflineState = false
 
                 val normalizedQuery = query.trim()
-                if (normalizedQuery.isBlank()) {
+                if (normalizedQuery.isBlank() && forkTmdbDiscover) {
+                    // Fork: back online, try TMDB Discover again if it couldn't load.
+                    if (com.nuvio.app.features.home.ForkDiscover.state.value.error) com.nuvio.app.features.home.ForkDiscover.retry()
+                } else if (normalizedQuery.isBlank()) {
                     SearchRepository.refreshDiscover(
                         addons = addonsUiState.addons,
                         forceRefresh = true,

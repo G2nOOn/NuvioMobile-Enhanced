@@ -141,7 +141,8 @@ private fun ForkTop10Row(
     val numberSize = posterHeight * 0.62f
     val entries = remember(row.section.items) { row.section.items.withIndex().toList() }
     val numberColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-    val badges = ForkHomePrefsStore.prefs.top10Style == ForkTop10Style.Badges
+    val top10Style = ForkHomePrefsStore.prefs.top10Style
+    val badges = top10Style == ForkTop10Style.Badges
     NuvioShelfSection(
         title = row.section.title,
         entries = entries,
@@ -152,6 +153,44 @@ private fun ForkTop10Row(
         key = { it.value.stableKey() },
     ) { (index, item) ->
         val number = (index + 1).toString()
+        if (top10Style == ForkTop10Style.Ribbon) {
+            // Ribbon: a normal poster with its title, and a red "TOP 1" ribbon hanging from the
+            // top edge. Top-left, because the watched eye sits top-right.
+            Box {
+                ForkPosterCard(
+                    item = item,
+                    isWatched = forkIsWatched(item, watchedKeys, fullyWatchedSeriesKeys),
+                    onClick = onPosterClick?.let { { it(item) } },
+                    onLongClick = onPosterLongClick?.let { { it(item) } },
+                )
+                Column(
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .width(30.dp)
+                        .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
+                        .background(Color(0xFFE50914))
+                        .padding(top = 3.dp, bottom = 5.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "TOP",
+                        fontSize = 8.sp,
+                        lineHeight = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.5.sp,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = number,
+                        fontSize = 16.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White,
+                    )
+                }
+            }
+            return@NuvioShelfSection
+        }
         if (badges) {
             // Badges: a normal poster with its title, and a small rank badge in the corner.
             Box {

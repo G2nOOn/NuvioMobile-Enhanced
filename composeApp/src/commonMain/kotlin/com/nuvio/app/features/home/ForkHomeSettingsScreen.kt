@@ -175,11 +175,15 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                         SettingsGroupDivider(isTablet = isTablet)
                         SettingsChipRow(
                             title = "Top 10 style",
-                            description = "Numbers: big outlined numbers beside the posters. Badges: a small " +
-                                "rank on each poster, with titles underneath.",
+                            description = "Ribbon: a red TOP ribbon on each poster. Numbers: big outlined numbers " +
+                                "beside the posters (no titles). Badges: a small #1 on each poster.",
                             isTablet = isTablet,
                         ) {
-                            listOf(ForkTop10Style.Numbers to "Numbers", ForkTop10Style.Badges to "Badges").forEach { (key, label) ->
+                            listOf(
+                                ForkTop10Style.Ribbon to "Ribbon",
+                                ForkTop10Style.Numbers to "Numbers",
+                                ForkTop10Style.Badges to "Badges",
+                            ).forEach { (key, label) ->
                                 Chip(
                                     label = label,
                                     selected = prefs.top10Style == key,

@@ -32,7 +32,7 @@ internal data class ForkHomePrefs(
     val servicePageOrder: List<String> = emptyList(),
     val servicePageHidden: Set<String> = emptySet(),
     val posterDefaultsApplied: Boolean = false,
-    val top10Style: String = ForkTop10Style.Numbers,
+    val top10Style: String = ForkTop10Style.Ribbon,
 )
 
 internal object ForkHomePrefsStore {
@@ -248,6 +248,7 @@ internal val ForkRowGenreToFilters = mapOf(
 
 /** How the Top 10 row looks. */
 internal object ForkTop10Style {
+    const val Ribbon = "ribbon" // a small red "TOP 1" ribbon hanging from the poster's top edge (the owner's pick)
     const val Numbers = "numbers" // big outlined numbers beside the posters, no titles under them
     const val Badges = "badges" // a small rank badge on each poster, titles under them
 }

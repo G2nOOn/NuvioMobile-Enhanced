@@ -446,16 +446,6 @@ private fun ForkPosterTop(
                     .height(20.dp)
                     .graphicsLayer { alpha = genresAlpha },
             )
-            // Fork: which of your streaming services have it (fixed height, so nothing jumps).
-            if (data.id.isNotBlank() && com.nuvio.app.features.home.ForkHome.enabled) {
-                Spacer(modifier = Modifier.height(10.dp))
-                com.nuvio.app.features.home.ForkWhereToWatch(
-                    type = data.type,
-                    id = data.id,
-                    name = data.name,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
         }
     }
 }

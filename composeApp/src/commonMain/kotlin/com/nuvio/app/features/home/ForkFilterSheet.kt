@@ -95,16 +95,19 @@ import kotlin.time.Clock
  * Same colours, sizes, spacing and animations. Nuvio's own font is used instead of Inter.
  */
 
-/** VyseColors (lib/core/theme.dart). */
+/**
+ * Vyse's colour roles, in Nuvio's neutral greys (the owner found Vyse's navy/violet didn't fit
+ * Nuvio). The orange accent stays.
+ */
 internal object VyseColors {
-    val bg = Color(0xFF07080F)
-    val surface = Color(0xFF0E1020)
-    val surfaceHi = Color(0xFF171A2E)
+    val bg = Color(0xFF0D0D0D)
+    val surface = Color(0xFF151515)
+    val surfaceHi = Color(0xFF222222)
     val stroke = Color(0x14FFFFFF)
     val strokeHi = Color(0x33FFFFFF)
-    val text = Color(0xFFF4F5FB)
-    val textDim = Color(0xFFA3A8C3)
-    val textFaint = Color(0xFF61668A)
+    val text = Color(0xFFF2F2F2)
+    val textDim = Color(0xFFA8A8A8)
+    val textFaint = Color(0xFF6B6B6B)
     val accent = Color(0xFFFFA53A)
     val accentHot = Color(0xFFFF6A00)
     val star = Color(0xFFFFC23A)
@@ -136,7 +139,7 @@ private fun ForkServiceQuery.genreAvailable(genre: ForkFilterGenre): Boolean = w
 /** Vyse's `cleared()`: keeps the type, sort and which service/originals this is. */
 private fun ForkServiceQuery.cleared(): ForkServiceQuery = copy(
     genre = null, genres = emptyList(), language = null, minRating = null, maxRating = null,
-    minVotes = null, yearFrom = null, yearTo = null, includeUpcoming = false, providers = null,
+    minVotes = null, yearFrom = null, yearTo = null, includeUpcoming = false, providers = null, anyLanguage = false,
 )
 
 private fun fmtThousands(n: Int): String {
@@ -389,12 +392,29 @@ private fun FilterPanel(query: ForkServiceQuery, services: List<ForkHomeService>
         }
 
         FilterLabel("Original language")
+        // Fork: "Your languages" (English + your language rows) is the default, so other
+        // countries' shows (e.g. Chinese dramas on Prime) stay out unless you ask for them.
+        val mine = "Your languages (${ForkHome.myLanguagesLabel()})"
+        val languageOptions = listOf<Pair<String?, String>>("mine" to mine, "any" to "Any language") +
+            VyseLanguages.drop(1)
         MenuButton(
-            label = VyseLanguages.firstOrNull { it.first == q.language }?.second ?: (q.language?.uppercase() ?: "Any language"),
-            active = q.language != null,
-            options = VyseLanguages,
+            label = when {
+                q.language != null -> VyseLanguages.firstOrNull { it.first == q.language }?.second ?: q.language.uppercase()
+                q.anyLanguage -> "Any language"
+                else -> mine
+            },
+            active = q.language != null || q.anyLanguage,
+            options = languageOptions,
             modifier = Modifier.fillMaxWidth(),
-            onSelected = { code -> onChanged(q.copy(language = code)) },
+            onSelected = { code ->
+                onChanged(
+                    when (code) {
+                        "mine" -> q.copy(language = null, anyLanguage = false)
+                        "any" -> q.copy(language = null, anyLanguage = true)
+                        else -> q.copy(language = code, anyLanguage = false)
+                    },
+                )
+            },
         )
 
         if (!q.originals && services.isNotEmpty()) {
@@ -483,7 +503,7 @@ private fun Segmented(options: List<String>, index: Int, onChanged: (Int) -> Uni
                 .fillMaxHeight()
                 .shadow(4.dp, RoundedCornerShape(7.dp), ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
                 .clip(RoundedCornerShape(7.dp))
-                .background(Color(0xFF2A2C3C)), // white 14% over the sheet, opaque so the shadow doesn't show through
+                .background(Color(0xFF2E2E2E)), // white 14% over the sheet, opaque so the shadow doesn't show through
         )
         Row(modifier = Modifier.fillMaxSize()) {
             options.forEachIndexed { i, label ->
@@ -617,7 +637,10 @@ private fun VyseRangeSlider(min: Double, max: Double, onChange: (Double, Double)
                     val down = awaitFirstDown()
                     val start = valueAt(down.position.x)
                     // Move whichever thumb is closer (the upper one when they touch and you go right).
-                    var movingMin = abs(start - latestMin) < abs(start - latestMax) ||
+                    // With the full range (Any score), the first drag sets "X and up", so it moves the
+                    // lower handle; otherwise whichever handle is closer.
+                    val fullRange = latestMin <= 0.0 && latestMax >= 10.0
+                    var movingMin = fullRange || abs(start - latestMin) < abs(start - latestMax) ||
                         (latestMin == latestMax && start < latestMin)
                     fun update(v: Double) {
                         if (movingMin) latestChange(minOf(v, latestMax), latestMax) else latestChange(latestMin, maxOf(v, latestMin))
@@ -756,7 +779,7 @@ internal fun VyseSortBar(selected: String?, onPick: (String) -> Unit, modifier: 
     ) {
         VyseSorts.forEach { (key, label) ->
             val on = key == selected
-            val background by animateColorAsState(if (on) Color(0xFF242842) else Color.Transparent, tween(220, easing = EaseOutCubic))
+            val background by animateColorAsState(if (on) Color(0xFF2C2C2C) else Color.Transparent, tween(220, easing = EaseOutCubic))
             val dot by animateDpAsState(if (on) 6.dp else 0.dp, tween(220))
             Row(
                 modifier = Modifier
@@ -805,5 +828,6 @@ internal fun ForkServiceQuery.describe(): String = listOfNotNull(
     minVotes?.let { "votes $it+" },
     language?.let { "language $it" },
     "originals".takeIf { originals },
+    if (language == null && !anyLanguage) "your languages" else if (anyLanguage) "any language" else null,
     "on ${streamingOn.joinToString("|").ifEmpty { "any service" }} ($region)",
 ).joinToString(", ")

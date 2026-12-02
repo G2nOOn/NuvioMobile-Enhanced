@@ -141,7 +141,7 @@ internal object ForkHome {
     private const val SnapshotKey = "fork_tmdb_home_snapshot_v1"
     private const val ImageBase = "https://image.tmdb.org/t/p/"
     /** Bump when the way Home is built changes (2: more streaming services, new Auto country). */
-    private const val BuildVersion = 5 // 3: only the owner's streaming services; 4: + Sun NXT; 5: + ZEE5, New episodes
+    private const val BuildVersion = 6 // 3: owner's services; 4: Sun NXT; 5: ZEE5, New episodes; 6: Top 10 series, AU-first countries, your languages
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -279,6 +279,13 @@ internal object ForkHome {
         ForkHomePrefsStore.prefs.languages ?: listOfNotNull(secondLanguage())
 
     fun currentLanguages(): List<String> = languages()
+
+    /** English plus your language rows, as TMDB's "any of" list ("en|ta"). */
+    fun myLanguagesParam(): String = (listOf("en") + languages()).distinct().joinToString("|")
+
+    /** "English, Tamil": for the Filters sheet. */
+    fun myLanguagesLabel(): String =
+        (listOf("en") + languages()).distinct().joinToString(", ") { if (it == "en") "English" else forkLanguageName(it) }
 
     /** Once: Continue Watching as posters too (the owner prefers posters to wide cards). */
     fun applyPosterDefaultsOnce() {
@@ -428,6 +435,7 @@ internal object ForkHome {
             now.hour >= 17
 
         val trendingDay = async { list("trending/all/day", language) }
+        val trendingSeriesDay = async { list("trending/tv/day", language, forcedType = "series") }
         val seriesWeek = async { list("trending/tv/week", language, forcedType = "series") }
         val nowPlaying = async { list("movie/now_playing", language, forcedType = "movie") }
         val topRatedTv = async { list("tv/top_rated", language, forcedType = "series") }
@@ -447,7 +455,12 @@ internal object ForkHome {
                 ),
             )
         }
-        val genreLists = GenreRows.map { spec -> spec to async { list(spec.endpoint, language, spec.type, spec.query) } }
+        val myLanguages = (listOf("en") + languages).distinct().joinToString("|")
+        val genreLists = GenreRows.map { spec ->
+            // Genre rows only in English and your languages (anime keeps its Japanese).
+            val query = if (spec.query.containsKey("with_original_language")) spec.query else spec.query + ("with_original_language" to myLanguages)
+            spec to async { list(spec.endpoint, language, spec.type, query) }
+        }
         val languageRows = languages.map { code ->
             async {
                 ForkHomeRow(
@@ -554,6 +567,14 @@ internal object ForkHome {
         val rows = buildList {
             add(ForkHomeRow(key = "new_episodes", title = "New episodes", style = ForkHomeRowStyle.NewEpisodes, titles = newEpisodes.await()))
             add(top10)
+            add(
+                ForkHomeRow(
+                    key = "top10_series",
+                    title = "Top 10 series today",
+                    style = ForkHomeRowStyle.Top10,
+                    titles = trendingSeriesDay.await().take(10),
+                ),
+            )
             because.getOrNull(0)?.let { add(it) }
             add(pickedRow)
             if (weekendEvening) add(movieNightRow)
@@ -669,7 +690,10 @@ internal object ForkHome {
                 val url = buildTmdbUrl(endpoint, apiKey, mapOf("language" to language) + params)
                 countCache[url]?.let { return@async it }
                 limit.withPermit {
-                    runCatching { json.decodeFromString<TmdbPage>(httpGetText(url)).totalResults }
+                    runCatching {
+                                val text = httpGetText(url)
+                                kotlinx.coroutines.withContext(Dispatchers.Default) { json.decodeFromString<TmdbPage>(text).totalResults }
+                            }
                         .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
                         .getOrNull()
                 }?.also { countCache[url] = it }
@@ -746,48 +770,6 @@ internal object ForkHome {
         checked.sortedByDescending { it.first }.map { it.second }
     }
 
-    // ---------------------------------------------------------------- where to watch
-
-    private val whereCache = HashMap<String, List<ForkHomeService>>()
-
-    /**
-     * Which of your streaming services have this title (in each service's country: your chosen
-     * one, or Auto). Debug: "where to watch: ...".
-     */
-    suspend fun whereToWatch(type: String, id: String, name: String): List<ForkHomeService> {
-        val key = "$type:$id"
-        whereCache[key]?.let { return it }
-        val apiKey = TmdbSettingsRepository.effectiveApiKey().takeIf(String::isNotBlank) ?: return emptyList()
-        val mediaType = if (type.isSeries()) "tv" else "movie"
-        val tmdbId = if (id.startsWith("tmdb:")) {
-            id.removePrefix("tmdb:")
-        } else {
-            runCatching { TmdbService.ensureTmdbId(id, mediaType) }.getOrNull()
-        } ?: return emptyList()
-        val url = buildTmdbUrl("$mediaType/$tmdbId/watch/providers", apiKey, emptyMap())
-        val regions = limit.withPermit {
-            runCatching { json.decodeFromString<TmdbWatchProviders>(httpGetText(url)).results }
-                .onFailure {
-                    if (it is kotlinx.coroutines.CancellationException) throw it
-                    log("where to watch: $name failed: ${it.message}")
-                }
-                .getOrNull()
-        } ?: return emptyList()
-        val prefs = ForkHomePrefsStore.prefs
-        val services = allServices
-            .filter { it.id !in prefs.hiddenServices }
-            .sortedBy { service -> prefs.serviceOrder.indexOf(service.id).let { if (it < 0) 999 else it } }
-        val found = services.mapNotNull { service ->
-            val region = prefs.serviceRegion ?: service.region
-            val offers = regions[region] ?: return@mapNotNull null
-            val ids = (offers.flatrate + offers.free + offers.ads).map { it.providerId }
-            if (service.id in ids) service.copy(region = region) else null
-        }
-        log("where to watch: $name -> ${found.joinToString { "${it.name} (${it.region})" }.ifEmpty { "none of your services" }}")
-        whereCache[key] = found
-        return found
-    }
-
     // ---------------------------------------------------------------- TMDB
 
     private suspend fun list(
@@ -806,7 +788,11 @@ internal object ForkHome {
         val apiKey = TmdbSettingsRepository.effectiveApiKey().takeIf(String::isNotBlank) ?: return emptyList<ForkHomeTitle>() to 0
         val url = buildTmdbUrl(endpoint, apiKey, mapOf("language" to language) + query)
         val page = limit.withPermit {
-            runCatching { json.decodeFromString<TmdbPage>(httpGetText(url)) }
+            runCatching {
+                // Unpack off the main thread, so rows loading never pause scrolling.
+                val text = httpGetText(url)
+                kotlinx.coroutines.withContext(Dispatchers.Default) { json.decodeFromString<TmdbPage>(text) }
+            }
                 .onFailure { error ->
                     // Leaving a page (or scrolling a row away) stops its downloads: not a failure.
                     if (error is kotlinx.coroutines.CancellationException) throw error
@@ -814,7 +800,8 @@ internal object ForkHome {
                 }
                 .getOrNull()
         } ?: return emptyList<ForkHomeTitle>() to 0
-        return page.results.mapNotNull { it.toTitle(forcedType) } to page.totalPages
+        val titles = kotlinx.coroutines.withContext(Dispatchers.Default) { page.results.mapNotNull { it.toTitle(forcedType) } }
+        return titles to page.totalPages
     }
 
     private suspend fun services(): List<ForkHomeService> {
@@ -858,22 +845,13 @@ internal object ForkHome {
     }
 
     /**
-     * The country a service page uses on Auto: where the service is biggest, but the US, UK,
-     * Australia, India or Canada when it's nearly as big there (their catalogs are the fullest).
+     * The country a service uses on Auto: Australia when the service is there, then the US, UK,
+     * India, Canada; otherwise wherever it's biggest. (Hulu -> US, JioHotstar -> India.)
      */
     private fun autoRegion(priorities: Map<String, Int>): String {
+        RegionPreference.firstOrNull { it in priorities }?.let { return it }
         val best = priorities.values.minOrNull() ?: return "US"
-        RegionPreference.firstOrNull { region -> (priorities[region] ?: 999) <= best + 3 }?.let { return it }
         return priorities.filterValues { it == best }.keys.minOrNull() ?: "US"
-    }
-
-    private suspend fun providers(endpoint: String, apiKey: String): List<TmdbProvider> {
-        val url = buildTmdbUrl(endpoint, apiKey, mapOf("language" to "en-US"))
-        return limit.withPermit {
-            runCatching { json.decodeFromString<TmdbProviderList>(httpGetText(url)).results }
-                .onFailure { log("$endpoint failed: ${it.message}") }
-                .getOrNull()
-        }.orEmpty()
     }
 
     // ---------------------------------------------------------------- helpers
@@ -1055,6 +1033,8 @@ internal data class ForkServiceQuery(
     val originals: Boolean = false,
     /** "Streaming on". null = just this service; empty = any service (all of TMDB). */
     val providers: List<Int>? = null,
+    /** Off (default): only English and your languages, unless a language is picked. */
+    val anyLanguage: Boolean = false,
 ) {
     val streamingOn: List<Int> get() = providers ?: listOf(providerId)
 
@@ -1124,7 +1104,11 @@ internal data class ForkServiceQuery(
             if (ids.isEmpty()) return null // none of these genres exist for this type
             p["with_genres"] = ids.joinToString("|")
         }
-        language?.let { p["with_original_language"] = it }
+        when {
+            language != null -> p["with_original_language"] = language
+            anyLanguage || p.containsKey("with_original_language") -> Unit
+            else -> p["with_original_language"] = ForkHome.myLanguagesParam()
+        }
         minRating?.takeIf { it > 0 }?.let {
             p["vote_average.gte"] = it.toString()
             autoVotes = maxOf(autoVotes, 50)
@@ -1210,7 +1194,7 @@ private val GenreNames = mapOf(
     10766 to "Soap", 10767 to "Talk", 10768 to "War",
 )
 
-private val RegionPreference = listOf("US", "GB", "AU", "IN", "CA")
+private val RegionPreference = listOf("AU", "US", "GB", "IN", "CA")
 
 // -------------------------------------------------------------------- TMDB json
 
@@ -1265,19 +1249,6 @@ private data class TmdbEpisodeRef(
     @SerialName("season_number") val season: Int = 0,
     @SerialName("episode_number") val episode: Int = 0,
 )
-
-@Serializable
-private data class TmdbWatchProviders(val results: Map<String, TmdbWatchOffers> = emptyMap())
-
-@Serializable
-private data class TmdbWatchOffers(
-    val flatrate: List<TmdbOffer> = emptyList(),
-    val free: List<TmdbOffer> = emptyList(),
-    val ads: List<TmdbOffer> = emptyList(),
-)
-
-@Serializable
-private data class TmdbOffer(@SerialName("provider_id") val providerId: Int = 0)
 
 @Serializable
 private data class TmdbProviderList(val results: List<TmdbProvider> = emptyList())

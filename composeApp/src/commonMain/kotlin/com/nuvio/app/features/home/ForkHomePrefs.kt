@@ -65,6 +65,7 @@ internal data class ForkHomeSlot(val key: String, val label: String)
 internal val ForkHomeSlots = listOf(
     ForkHomeSlot("new_episodes", "New episodes"),
     ForkHomeSlot("top10", "Top 10 today"),
+    ForkHomeSlot("top10_series", "Top 10 series today"),
     ForkHomeSlot("because_1", "Because you watched (latest)"),
     ForkHomeSlot("picked", "Picked for you"),
     ForkHomeSlot("movie_night", "Tonight's movie"),

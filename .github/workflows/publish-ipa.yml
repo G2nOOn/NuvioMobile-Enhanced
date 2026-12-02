@@ -273,7 +273,10 @@ jobs:
           release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
           asset="$(basename "${FILE}")"
           url="$(jq -r --arg n "${asset}" '.assets[] | select(.name == $n) | .browser_download_url' <<<"${release_json}")"
-          date="$(jq -r '.published_at' <<<"${release_json}")"
+          # Use when this IPA was uploaded, not when the release was first made, so a
+          # rebuild of the same version still shows today's date in Feather.
+          date="$(jq -r --arg n "${asset}" '(.assets[] | select(.name == $n) | .updated_at) // .published_at' <<<"${release_json}")"
+          echo "Feather date for ${asset}: ${date}"
 
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           if git ls-remote --exit-code --heads "${remote}" "${SOURCE_BRANCH}" >/dev/null; then

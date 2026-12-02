@@ -21,6 +21,14 @@ on:
           - skip-static-init
           - skip-devirtualization
           - skip-both
+      memory:
+        description: "Kotlin/Native memory: standard (9 GB, swaps on the 7 GB Mac) or lean (fits in memory; experimental)"
+        required: false
+        type: choice
+        default: standard
+        options:
+          - standard
+          - lean
 
 permissions:
   contents: read
@@ -41,7 +49,10 @@ jobs:
       NUVIO_IOS_PHASE_PROFILE: ${{ inputs.disable_phases }}
       KOTLIN_DAEMON_JVMARGS: -Xmx1024M
       NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
-      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
+      # The free Mac has 7 GB of memory. "standard" (9 GB) is what Luqman uses and always works,
+      # but the optimising step then swaps to disk for most of the 2 hours. "lean" keeps the
+      # compiler inside real memory; the app it makes is the same.
+      NUVIO_KOTLIN_NATIVE_JVMARGS: ${{ inputs.memory == 'lean' && '-Xmx5632M -XX:+UseG1GC -XX:G1PeriodicGCInterval=30000' || '-Xmx9216M -XX:+UseG1GC' }}
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       CONTRIBUTIONS_URL: https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100
 
@@ -127,6 +138,10 @@ jobs:
           } >> "${gradle_user_home}/gradle.properties"
           cat "${gradle_user_home}/gradle.properties"
 
+      # Spotlight indexes the build folder while we build, using CPU and disk the build needs.
+      - name: Turn off Spotlight indexing
+        run: sudo mdutil -a -i off || true
+
       - name: Prepare iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
 
@@ -162,6 +177,7 @@ jobs:
             echo "- SHA-256: $(shasum -a 256 "${ipa_path}" | awk '{print $1}')"
             echo "- Distribution: full"
             echo "- Configuration: ${IOS_CONFIGURATION}"
+            echo "- Kotlin/Native memory: ${{ inputs.memory || 'standard' }}"
             echo "- Signing: unsigned"
           } >> "${GITHUB_STEP_SUMMARY}"
 

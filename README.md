@@ -87,11 +87,43 @@ These started here, and Luqman has since added them to his app:
 
 <table>
   <tr>
-    <td align="center">Ratings, before</td>
-    <td align="center">Ratings, after</td>
+    <td align="center">Home</td>
+    <td align="center">Top 10 movies and series</td>
   </tr>
   <tr>
-    <td><img src="docs/fork-screenshots/tmdb-episode-ratings-before.jpg" width="260" alt="Episode ratings with IMDb and TMDB"></td>
+    <td><img src="docs/fork-screenshots/home-hero.jpg" width="260" alt="Home with the big picture at the top and Continue Watching"></td>
+    <td><img src="docs/fork-screenshots/home-top10.jpg" width="260" alt="Top 10 rows with red TOP ribbons"></td>
+  </tr>
+  <tr>
+    <td align="center">Picked from what you watch</td>
+    <td align="center">Your streaming services</td>
+  </tr>
+  <tr>
+    <td><img src="docs/fork-screenshots/home-for-you.jpg" width="260" alt="Because you watched and Picked for you rows"></td>
+    <td><img src="docs/fork-screenshots/home-services.jpg" width="260" alt="Streaming services row with app icons"></td>
+  </tr>
+  <tr>
+    <td align="center">A service's own page</td>
+    <td align="center">Poster glide</td>
+  </tr>
+  <tr>
+    <td><img src="docs/fork-screenshots/service-page.jpg" width="260" alt="Netflix page with trending and originals"></td>
+    <td><img src="docs/fork-screenshots/poster-glide.gif" width="260" alt="A poster gliding into its page and back"></td>
+  </tr>
+  <tr>
+    <td align="center">Title page while it loads</td>
+    <td align="center">Title page</td>
+  </tr>
+  <tr>
+    <td><img src="docs/fork-screenshots/details-loading.jpg" width="260" alt="Poster on a blurred background while the page loads"></td>
+    <td><img src="docs/fork-screenshots/details-page.jpg" width="260" alt="Title page with the poster on a blurred background"></td>
+  </tr>
+  <tr>
+    <td align="center">Settings &gt; Enhanced</td>
+    <td align="center">Episode ratings from IMDb</td>
+  </tr>
+  <tr>
+    <td><img src="docs/fork-screenshots/settings-enhanced.jpg" width="260" alt="Settings with the Enhanced row at the top"></td>
     <td><img src="docs/fork-screenshots/imdb-episode-ratings.jpg" width="260" alt="Episode ratings with IMDb only"></td>
   </tr>
 </table>

@@ -32,6 +32,7 @@ import com.nuvio.app.core.ui.nuvio
 import com.nuvio.app.core.ui.themePalette
 import com.nuvio.app.features.profiles.ProfileRepository
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.runtime.Composable
 import nuvio.composeapp.generated.resources.*
@@ -74,6 +75,15 @@ internal fun LazyListScope.settingsRootContent(
                         }
                     }
                     SettingsCategory.Look -> {
+                        // Fork: everything this version adds, on its own page (ForkHomeSettingsScreen).
+                        SettingsNavigationRow(
+                            title = "Enhanced",
+                            description = "For You Home, streaming services, smoothness and the other things added in this version.",
+                            icon = Icons.Rounded.AutoAwesome,
+                            isTablet = isTablet,
+                            onClick = com.nuvio.app.features.home.ForkHome::openSettings,
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
                         SettingsPageRow(
                             page = SettingsPage.Appearance,
                             description = Res.string.settings_appearance_description,

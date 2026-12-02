@@ -31,10 +31,10 @@ final class PosterFlightAnimator {
     private var flights: [UUID: Flight] = [:]
     private var overlay: UIView?
 
-    private let openDuration: TimeInterval = 0.50
-    private let backDuration: TimeInterval = 0.42
-    /// Same feel as Material's fast-out-slow-in (Flutter Hero's default).
-    private let glideCurve = (CGPoint(x: 0.4, y: 0.0), CGPoint(x: 0.2, y: 1.0))
+    private let openDuration: TimeInterval = 0.40
+    private let backDuration: TimeInterval = 0.34
+    /// Starts briskly and settles softly into place (close to Vyse's Hero glide).
+    private let glideCurve = (CGPoint(x: 0.3, y: 0.0), CGPoint(x: 0.1, y: 1.0))
     /// The app's background (ContentView's nuvioBackgroundColor), to cover the card's old spot.
     private let pageBackground = UIColor(red: 0.051, green: 0.051, blue: 0.051, alpha: 1.0)
 
@@ -103,6 +103,8 @@ final class PosterFlightAnimator {
         }
         flights[wrapper.id] = flight
         log("open: page pushed without the slide, poster gliding from \(Self.describe(flight.card)) to \(Self.describe(flight.target))")
+        let landingCorner = max(flight.targetCorner, flight.cardCorner * flight.target.width / max(flight.card.width, 1))
+        log("open: corners card \(Int(flight.cardCorner)) -> flying \(Int(landingCorner)) (page poster \(Int(flight.targetCorner))), no shadow, \(Int(openDuration * 1000)) ms")
 
         let started = CACurrentMediaTime()
         // The old screen fades and sinks a little quicker than the poster travels.
@@ -116,12 +118,17 @@ final class PosterFlightAnimator {
             controlPoint2: glideCurve.1
         ) {
             holder.frame = flight.target
-            holder.subviews.first?.layer.cornerRadius = flight.targetCorner
+            // The card's photo keeps its own rounded corners as it grows, so the clip grows with
+            // them. A smaller clip would show the dark background around the card's corners.
+            holder.subviews.first?.layer.cornerRadius = max(
+                flight.targetCorner,
+                flight.cardCorner * flight.target.width / max(flight.card.width, 1)
+            )
         }
         glide.addCompletion { [weak self] _ in
             // The page's poster takes over, then the flying copy goes away a frame later.
             PosterFlight.shared.hidePagePoster(hidden: false)
-            UIView.animate(withDuration: 0.10, delay: 0.03, options: [], animations: {
+            UIView.animate(withDuration: 0.08, delay: 0.02, options: [], animations: {
                 holder.alpha = 0
             }, completion: { _ in
                 container.removeFromSuperview()
@@ -224,7 +231,7 @@ final class PosterFlightAnimator {
         }
         glide.addCompletion { [weak self] _ in
             PosterFlight.shared.hideCard(imageUrl: nil)
-            UIView.animate(withDuration: 0.10, delay: 0.03, options: [], animations: {
+            UIView.animate(withDuration: 0.08, delay: 0.02, options: [], animations: {
                 holder.alpha = 0
             }, completion: { _ in
                 container.removeFromSuperview()
@@ -240,13 +247,11 @@ final class PosterFlightAnimator {
 
     // MARK: Helpers
 
-    /// The flying picture: rounded, with a soft shadow.
+    /// The flying picture, rounded. No shadow: it showed as dark edges around the corners and
+    /// cost frames while moving.
     private func makeHolder(_ shot: UIView, frame: CGRect, corner: CGFloat) -> UIView {
         let holder = UIView(frame: frame)
-        holder.layer.shadowColor = UIColor.black.cgColor
-        holder.layer.shadowOpacity = 0.45
-        holder.layer.shadowRadius = 18
-        holder.layer.shadowOffset = CGSize(width: 0, height: 10)
+        holder.backgroundColor = .clear
         let clip = UIView(frame: holder.bounds)
         clip.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         clip.layer.cornerRadius = corner

@@ -150,7 +150,7 @@ internal object ForkHome {
     private val _state = MutableStateFlow(snapshot.toUi(loading = false))
     val state: StateFlow<ForkHomeUi> = _state.asStateFlow()
 
-    /** Your recent titles, for Settings > Customise Home. */
+    /** Your recent titles, for Settings > Enhanced. */
     var recentSeeds: List<ForkHomeSeed> by mutableStateOf(snapshot.seeds)
         private set
     var lastBuiltAtMs: Long by mutableStateOf(snapshot.builtAtMs)
@@ -370,9 +370,9 @@ internal object ForkHome {
     }
 
     fun openSettings() {
-        log("open Customise Home")
+        log("open Enhanced settings")
         openRoute?.invoke(
-            EntityBrowseRoute(entityKind = ForkPages.Settings, entityId = 0, entityName = "Customise Home"),
+            EntityBrowseRoute(entityKind = ForkPages.Settings, entityId = 0, entityName = "Enhanced"),
         )
     }
 
@@ -649,7 +649,11 @@ internal object ForkHome {
         val url = buildTmdbUrl(endpoint, apiKey, mapOf("language" to language) + query)
         val page = limit.withPermit {
             runCatching { json.decodeFromString<TmdbPage>(httpGetText(url)) }
-                .onFailure { log("$endpoint failed: ${it.message}") }
+                .onFailure { error ->
+                    // Leaving a page (or scrolling a row away) stops its downloads: not a failure.
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    log("$endpoint failed: ${error.message}")
+                }
                 .getOrNull()
         } ?: return emptyList<ForkHomeTitle>() to 0
         return page.results.mapNotNull { it.toTitle(forcedType) } to page.totalPages
@@ -665,32 +669,51 @@ internal object ForkHome {
         val merged = LinkedHashMap<Int, TmdbProvider>()
         (tv + movie).forEach { p ->
             val old = merged[p.providerId]
-            merged[p.providerId] = if (old == null) p else old.copy(displayPriorities = old.displayPriorities + p.displayPriorities)
+            merged[p.providerId] = if (old == null) {
+                p
+            } else {
+                val regions = (old.displayPriorities.keys + p.displayPriorities.keys).associateWith { region ->
+                    minOf(old.displayPriorities[region] ?: 999, p.displayPriorities[region] ?: 999)
+                }
+                old.copy(displayPriorities = regions)
+            }
         }
-        val result = merged.values
+        // Real streaming services only: no ad tiers, add-on channels, kids versions or rent/buy shops.
+        val candidates = merged.values
             .filter { p -> p.providerName.isNotBlank() && ServiceDenyWords.none { p.providerName.contains(it, ignoreCase = true) } }
             .filter { p -> p.providerName.trim().lowercase() !in ServiceStores }
-            .map { p ->
-                val reach = p.displayPriorities.count { it.value <= 12 }
-                p to reach
-            }
-            .filter { (p, reach) -> reach >= 2 || p.providerName.trim().lowercase() in ServiceAlwaysKeep }
-            .sortedByDescending { it.second }
-            .take(40)
-            .map { (p, _) ->
-                val best = p.displayPriorities.minOfOrNull { it.value }
-                val region = p.displayPriorities.filterValues { it == best }.keys
-                    .minByOrNull { RegionPreference.indexOf(it).let { i -> if (i < 0) 99 else i } }
-                    ?: "US"
-                ForkHomeService(
-                    id = p.providerId,
-                    name = p.providerName.trim(),
-                    logo = p.logoPath?.let { "${ImageBase}w154$it" },
-                    region = region,
-                )
-            }
-        log("services: ${result.size} (${result.take(8).joinToString { it.name }}…)")
+        // Keep the ones that are big somewhere: high up in 3+ countries, or near the top in one
+        // (like Hulu, aha or Sun NXT), plus a few always kept. Biggest first.
+        val scored = candidates.map { p ->
+            val priorities = p.displayPriorities
+            val highUp = priorities.count { it.value <= 25 }
+            val best = priorities.values.minOrNull() ?: 999
+            val keep = highUp >= 3 || best <= 4 || p.providerName.trim().lowercase() in ServiceAlwaysKeep
+            Triple(p, keep, highUp * 10 + priorities.size - best.coerceAtMost(50))
+        }
+        val kept = scored.filter { it.second }.sortedByDescending { it.third }.take(50)
+        val dropped = scored.filter { !it.second }.sortedByDescending { it.third }
+        val result = kept.map { (p, _, _) ->
+            ForkHomeService(
+                id = p.providerId,
+                name = p.providerName.trim(),
+                logo = p.logoPath?.let { "${ImageBase}w154$it" },
+                region = autoRegion(p.displayPriorities),
+            )
+        }
+        log("services: kept ${result.size} of ${candidates.size}: ${result.joinToString { "${it.name} (${it.region})" }}")
+        if (dropped.isNotEmpty()) log("services: left out (small everywhere): ${dropped.take(20).joinToString { it.first.providerName }}…")
         return result
+    }
+
+    /**
+     * The country a service page uses on Auto: where the service is biggest, but the US, UK,
+     * Australia, India or Canada when it's nearly as big there (their catalogs are the fullest).
+     */
+    private fun autoRegion(priorities: Map<String, Int>): String {
+        val best = priorities.values.minOrNull() ?: return "US"
+        RegionPreference.firstOrNull { region -> (priorities[region] ?: 999) <= best + 3 }?.let { return it }
+        return priorities.filterValues { it == best }.keys.minOrNull() ?: "US"
     }
 
     private suspend fun providers(endpoint: String, apiKey: String): List<TmdbProvider> {
@@ -857,21 +880,40 @@ internal object ForkPages {
     const val Settings = "fork_home_settings"
 }
 
-/** A streaming service row or grid: what to ask TMDB for. */
+/** A streaming service row or grid: what to ask TMDB for (also everything the Filters sheet sets). */
 @Serializable
 internal data class ForkServiceQuery(
     val providerId: Int,
     val region: String,
     val type: String = "all", // "all", "series" or "movie"
     val sort: String = "popular", // "popular", "newest" or "top"
-    val genre: String? = null, // a ForkServiceGenre key
+    /** A service page row's genre (ForkServiceGenre key). The Filters sheet turns it into [genres]. */
+    val genre: String? = null,
+    /** Genres picked in the Filters sheet (ForkFilterGenre keys): any of them. */
+    val genres: List<String> = emptyList(),
     val language: String? = null,
     val minRating: Int? = null,
+    val maxRating: Int? = null,
+    /** Fewest ratings a title needs. null = Auto (depends on the sort). */
+    val minVotes: Int? = null,
     val yearFrom: Int? = null,
     val yearTo: Int? = null,
+    val includeUpcoming: Boolean = false,
     val gems: Boolean = false,
     val originals: Boolean = false,
+    /** "Streaming on". null = just this service; empty = any service (all of TMDB). */
+    val providers: List<Int>? = null,
 ) {
+    val streamingOn: List<Int> get() = providers ?: listOf(providerId)
+
+    /** How many filters are set, for the Filters button. */
+    val activeFilters: Int
+        get() = listOf(
+            type != "all", genres.isNotEmpty() || genre != null, language != null,
+            minRating != null || maxRating != null, minVotes != null,
+            yearFrom != null || yearTo != null, includeUpcoming, providers != null,
+        ).count { it }
+
     /** TMDB discover parameters for "series" or "movie", or null when this query can't apply. */
     fun params(type: String): Map<String, String>? {
         val isTv = type == "series"
@@ -880,28 +922,27 @@ internal data class ForkServiceQuery(
             val network = ForkServiceNetworks[providerId] ?: return null
             if (!isTv) return null
             p["with_networks"] = network.toString()
-        } else {
-            p["with_watch_providers"] = providerId.toString()
+        } else if (streamingOn.isNotEmpty()) {
+            p["with_watch_providers"] = streamingOn.joinToString("|")
             p["watch_region"] = region
             p["with_watch_monetization_types"] = "flatrate|free|ads"
         }
         val dateField = if (isTv) "first_air_date" else "primary_release_date"
-        var minVotes = 0
+        var autoVotes = 0
         when {
             gems -> {
                 p["sort_by"] = "vote_average.desc"
                 p["vote_average.gte"] = "7.5"
                 p["vote_count.lte"] = "600"
-                minVotes = 40
+                autoVotes = 40
             }
             sort == "newest" -> {
                 p["sort_by"] = "$dateField.desc"
-                p["$dateField.lte"] = todayIso()
-                minVotes = 5
+                autoVotes = 5
             }
             sort == "top" -> {
                 p["sort_by"] = "vote_average.desc"
-                minVotes = if (isTv) 200 else 500
+                autoVotes = if (isTv) 200 else 500
             }
             else -> p["sort_by"] = "popularity.desc"
         }
@@ -910,15 +951,42 @@ internal data class ForkServiceQuery(
             p["with_genres"] = (if (isTv) g.series else g.movie) ?: return null
             g.language?.let { p["with_original_language"] = it }
         }
+        if (genres.isNotEmpty()) {
+            val ids = genres.mapNotNull { key -> ForkFilterGenres.firstOrNull { it.key == key }?.let { if (isTv) it.series else it.movie } }
+                .flatMap { it.split("|") }
+                .distinct()
+            if (ids.isEmpty()) return null // none of these genres exist for this type
+            p["with_genres"] = ids.joinToString("|")
+        }
         language?.let { p["with_original_language"] = it }
         minRating?.let {
             p["vote_average.gte"] = it.toString()
-            minVotes = maxOf(minVotes, 50)
+            autoVotes = maxOf(autoVotes, 50)
         }
+        maxRating?.takeIf { it < 10 }?.let { p["vote_average.lte"] = it.toString() }
         yearFrom?.let { p["$dateField.gte"] = "$it-01-01" }
-        yearTo?.let { p["$dateField.lte"] = "$it-12-31" }
-        if (minVotes > 0) p["vote_count.gte"] = minVotes.toString()
+        val today = todayIso()
+        val yearEnd = yearTo?.let { "$it-12-31" }
+        // Not out yet: hidden unless "Include upcoming releases" is on.
+        val until = when {
+            includeUpcoming -> yearEnd
+            yearEnd == null || yearEnd > today -> today
+            else -> yearEnd
+        }
+        if (until != null) p["$dateField.lte"] = until
+        val votes = minVotes ?: autoVotes
+        if (votes > 0) p["vote_count.gte"] = votes.toString()
         return p
+    }
+
+    /** Ready for the Filters sheet: a row's genre becomes chips. */
+    fun forSheet(): ForkServiceQuery {
+        val preset = genre?.let { key -> ForkServiceGenres.firstOrNull { it.key == key } } ?: return this
+        return copy(
+            genre = null,
+            genres = (genres + (ForkRowGenreToFilters[preset.key] ?: emptyList())).distinct(),
+            language = language ?: preset.language,
+        )
     }
 }
 
@@ -983,8 +1051,13 @@ private val ServiceStores = setOf(
     "fandango at home", "rakuten tv", "sky store", "amazon video", "spectrum on demand",
     "redbox", "directv", "verizon", "freevee", "timvision", "chili",
 )
-private val ServiceAlwaysKeep = setOf("aha", "sun nxt", "hoichoi", "zee5", "sonyliv", "sony liv", "jiohotstar")
-private val RegionPreference = listOf("US", "GB", "IN", "CA", "AU", "IE", "NZ", "SG", "DE", "FR")
+private val ServiceAlwaysKeep = setOf(
+    "aha", "sun nxt", "hoichoi", "zee5", "sonyliv", "sony liv", "jiohotstar", "jiocinema", "hotstar",
+    "apple tv+", "apple tv plus", "max", "hbo max", "hulu", "paramount+", "paramount plus", "peacock",
+    "peacock premium", "crunchyroll", "mubi", "stan", "binge", "britbox", "shudder", "sbs on demand",
+    "abc iview", "9now", "7plus", "10 play", "youtube premium", "tubi tv", "pluto tv",
+)
+private val RegionPreference = listOf("US", "GB", "AU", "IN", "CA")
 
 // -------------------------------------------------------------------- TMDB json
 

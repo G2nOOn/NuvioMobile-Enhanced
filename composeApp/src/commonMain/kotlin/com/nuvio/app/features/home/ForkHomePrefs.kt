@@ -8,7 +8,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 /*
- * Fork: the choices on Settings > Layout > Performance > Customise Home.
+ * Fork: the choices on Settings > Enhanced.
  * Kept on the phone (NSUserDefaults "fork_home_prefs_v1"). Debug lines: tag "TmdbHome".
  */
 
@@ -32,6 +32,7 @@ internal data class ForkHomePrefs(
     val servicePageOrder: List<String> = emptyList(),
     val servicePageHidden: Set<String> = emptySet(),
     val posterDefaultsApplied: Boolean = false,
+    val top10Style: String = ForkTop10Style.Numbers,
 )
 
 internal object ForkHomePrefsStore {
@@ -200,3 +201,54 @@ internal val ForkRegions = listOf(
     "CA" to "Canada", "IE" to "Ireland", "NZ" to "New Zealand", "SG" to "Singapore",
     "MY" to "Malaysia", "AE" to "UAE", "DE" to "Germany", "FR" to "France",
 )
+
+// -------------------------------------------------------------------- Filters sheet
+
+/** Genres in the Filters sheet. Movies and series use different TMDB ids; null = none for that type. */
+internal data class ForkFilterGenre(val key: String, val label: String, val movie: String?, val series: String?)
+
+internal val ForkFilterGenres = listOf(
+    ForkFilterGenre("action", "Action", "28", "10759"),
+    ForkFilterGenre("adventure", "Adventure", "12", "10759"),
+    ForkFilterGenre("animation", "Animation", "16", "16"),
+    ForkFilterGenre("comedy", "Comedy", "35", "35"),
+    ForkFilterGenre("crime", "Crime", "80", "80"),
+    ForkFilterGenre("documentary", "Documentary", "99", "99"),
+    ForkFilterGenre("drama", "Drama", "18", "18"),
+    ForkFilterGenre("family", "Family", "10751", "10751"),
+    ForkFilterGenre("fantasy", "Fantasy", "14", "10765"),
+    ForkFilterGenre("history", "History", "36", null),
+    ForkFilterGenre("horror", "Horror", "27", null),
+    ForkFilterGenre("kids", "Kids", null, "10762"),
+    ForkFilterGenre("music", "Music", "10402", null),
+    ForkFilterGenre("mystery", "Mystery", "9648", "9648"),
+    ForkFilterGenre("reality", "Reality", null, "10764"),
+    ForkFilterGenre("romance", "Romance", "10749", null),
+    ForkFilterGenre("scifi", "Sci-Fi", "878", "10765"),
+    ForkFilterGenre("thriller", "Thriller", "53", null),
+    ForkFilterGenre("war", "War", "10752", "10768"),
+    ForkFilterGenre("western", "Western", "37", "37"),
+)
+
+/** A service page row's genre, as Filters sheet chips. */
+internal val ForkRowGenreToFilters = mapOf(
+    "comedy" to listOf("comedy"),
+    "crime" to listOf("crime"),
+    "drama" to listOf("drama"),
+    "scifi" to listOf("scifi", "fantasy"),
+    "action" to listOf("action", "adventure"),
+    "thriller" to listOf("thriller", "mystery"),
+    "anime" to listOf("animation"),
+    "family" to listOf("family"),
+    "documentary" to listOf("documentary"),
+    "reality" to listOf("reality"),
+    "romance" to listOf("romance"),
+    "horror" to listOf("horror"),
+)
+
+/** How the Top 10 row looks. */
+internal object ForkTop10Style {
+    const val Numbers = "numbers" // big outlined numbers beside the posters, no titles under them
+    const val Badges = "badges" // a small rank badge on each poster, titles under them
+}
+

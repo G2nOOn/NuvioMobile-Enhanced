@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.ui.Chip
+import com.nuvio.app.core.ui.smooth.SmoothnessMode
 import com.nuvio.app.features.settings.SettingsChipRow
 import com.nuvio.app.features.settings.SettingsGroup
 import com.nuvio.app.features.settings.SettingsGroupDivider
@@ -52,8 +53,8 @@ import com.nuvio.app.navigation.LocalUseNativeNavigation
 import kotlin.time.Clock
 
 /**
- * Fork: Settings > Layout > Performance > Customise Home.
- * Everything about the "For You" Home and the streaming service pages.
+ * Fork: Settings > Enhanced. Everything this version adds, in one place: smoothness, the
+ * "For You" Home, streaming services and their pages. Debug lines: tag "TmdbHome".
  */
 @Composable
 internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
@@ -76,9 +77,62 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                 ) {
                     if (!useNativeNavigation) {
                         Text(
-                            "Customise Home",
+                            "Enhanced",
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- smoothness
+            item {
+                val reason = SmoothnessMode.deviceReason
+                val autoNote = if (!SmoothnessMode.userEnabled && SmoothnessMode.automatic && reason != null) {
+                    "On now: ${reason.label}."
+                } else {
+                    null
+                }
+                SettingsSection(title = "SPEED AND LOOK", isTablet = isTablet) {
+                    SettingsGroup(isTablet = isTablet) {
+                        SettingsSwitchRow(
+                            title = "Smoothness mode",
+                            description = "Smoother scrolling. Swaps the live glass blur and text shadows for a " +
+                                "lighter frosted look. Your glass settings are kept for when you turn it off.",
+                            checked = SmoothnessMode.userEnabled,
+                            isTablet = isTablet,
+                            onCheckedChange = SmoothnessMode::updateUserEnabled,
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsSwitchRow(
+                            title = "Turn on automatically",
+                            description = listOfNotNull(
+                                "When your iPhone is in Low Power Mode, has Reduce Transparency on, or gets warm.",
+                                autoNote,
+                            ).joinToString(" "),
+                            checked = SmoothnessMode.automatic,
+                            enabled = !SmoothnessMode.userEnabled,
+                            isTablet = isTablet,
+                            onCheckedChange = SmoothnessMode::updateAutomatic,
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsSwitchRow(
+                            title = "On mobile data, only essentials",
+                            description = "On mobile data, only loads what you open. On Wi-Fi the app also prepares " +
+                                "Home rows below the screen and the titles on screen (their backdrops and IDs), so " +
+                                "they open instantly.",
+                            checked = SmoothnessMode.mobileEssentialsOnly,
+                            isTablet = isTablet,
+                            onCheckedChange = SmoothnessMode::updateMobileEssentialsOnly,
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsSwitchRow(
+                            title = "Poster style details page",
+                            description = "Titles open with their poster on blurred artwork, gliding in from the " +
+                                "card you tapped. Off: the full-width backdrop. Phones only.",
+                            checked = SmoothnessMode.posterDetails,
+                            isTablet = isTablet,
+                            onCheckedChange = SmoothnessMode::updatePosterDetails,
                         )
                     }
                 }
@@ -115,6 +169,21 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                                     label = label,
                                     selected = prefs.refreshMinutes == minutes,
                                     onClick = { ForkHome.updatePrefs { it.copy(refreshMinutes = minutes) } },
+                                )
+                            }
+                        }
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsChipRow(
+                            title = "Top 10 style",
+                            description = "Numbers: big outlined numbers beside the posters. Badges: a small " +
+                                "rank on each poster, with titles underneath.",
+                            isTablet = isTablet,
+                        ) {
+                            listOf(ForkTop10Style.Numbers to "Numbers", ForkTop10Style.Badges to "Badges").forEach { (key, label) ->
+                                Chip(
+                                    label = label,
+                                    selected = prefs.top10Style == key,
+                                    onClick = { ForkHome.updatePrefs { it.copy(top10Style = key) } },
                                 )
                             }
                         }
@@ -324,7 +393,7 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
             item {
                 SettingsSection(title = "SERVICE PAGES", isTablet = isTablet) {
                     SettingsGroup(isTablet = isTablet) {
-                        HintText("The rows on every streaming service page, in this order. Each row has See all with filters.")
+                        HintText("The rows on every streaming service page, in this order. Each row has See all, and the Filters button on the page finds anything.")
                         val order = prefs.effectiveServiceSectionOrder()
                         order.forEachIndexed { index, key ->
                             val section = ForkServiceSections.firstOrNull { it.key == key } ?: return@forEachIndexed

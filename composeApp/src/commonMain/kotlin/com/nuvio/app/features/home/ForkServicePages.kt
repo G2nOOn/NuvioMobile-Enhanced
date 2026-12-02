@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -28,8 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -60,9 +57,6 @@ import com.nuvio.app.features.watched.WatchedRepository
 import com.nuvio.app.navigation.EntityBrowseRoute
 import com.nuvio.app.navigation.LocalUseNativeNavigation
 import kotlinx.coroutines.launch
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Clock
 
 /**
  * Fork: draws the fork's own pages that ride on the TMDB browse route (see ForkPages).
@@ -103,7 +97,7 @@ private data class ServiceRowSpec(val key: String, val title: String, val query:
 /**
  * A streaming service's page: Trending, its originals, New, Top rated, Hidden gems, your
  * languages and a row per genre, for series, movies or both. Rows load as you scroll to them.
- * "See all" opens a grid with filters. Which rows show, and their order: Customise Home.
+ * "See all" opens a grid with filters. Which rows show, and their order: Settings > Enhanced.
  */
 @Composable
 internal fun ForkServiceScreen(
@@ -114,6 +108,7 @@ internal fun ForkServiceScreen(
     onOpenMeta: (MetaPreview) -> Unit,
 ) {
     var type by rememberSaveable(providerId) { mutableStateOf("all") }
+    var showFilters by remember { mutableStateOf(false) }
     val prefs = ForkHomePrefsStore.prefs
     val useNativeNavigation = LocalUseNativeNavigation.current
     val logo = remember(providerId) { ForkHome.allServices.firstOrNull { it.id == providerId }?.logo }
@@ -177,24 +172,19 @@ internal fun ForkServiceScreen(
                         if (logo != null) {
                             AsyncImage(
                                 model = logo,
-                                contentDescription = null,
+                                contentDescription = name,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)),
+                                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)),
                             )
                         }
+                        // The top bar already says the name on iPhone.
                         Text(
-                            text = name,
+                            text = if (useNativeNavigation) "" else name,
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f),
                         )
-                        IconButton(onClick = ForkHome::openSettings) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = "Customise",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        FiltersButton(count = 0) { showFilters = true }
                     }
                     Row(
                         modifier = Modifier.padding(start = 16.dp, top = 12.dp),
@@ -216,6 +206,37 @@ internal fun ForkServiceScreen(
             }
         }
         if (!useNativeNavigation) ForkBackButton(onBack, Modifier.align(Alignment.TopStart))
+    }
+    if (showFilters) {
+        ForkFilterSheet(
+            initial = ForkServiceQuery(providerId = providerId, region = region, type = type),
+            onApply = { query ->
+                showFilters = false
+                ForkHome.openServiceGrid("$name: results", query)
+            },
+            onDismiss = { showFilters = false },
+        )
+    }
+}
+
+/** The "Filters" pill, with how many filters are on. */
+@Composable
+internal fun FiltersButton(count: Int, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(Color.White.copy(alpha = if (count > 0) 0.16f else 0.07f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+        Text(
+            if (count > 0) "Filters · $count" else "Filters",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -262,8 +283,6 @@ private fun ForkServiceRow(
 
 // ------------------------------------------------------------------------ "See all" grid
 
-private data class FilterOption<T>(val label: String, val value: T)
-
 /** Every title for one row, page after page, with filters you can change. */
 @Composable
 internal fun ForkServiceGridScreen(
@@ -274,6 +293,7 @@ internal fun ForkServiceGridScreen(
 ) {
     var query by remember { mutableStateOf(initial) }
     var hideWatched by rememberSaveable { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(false) }
     val items = remember(query) { mutableStateListOf<MetaPreview>() }
     var page by remember(query) { mutableIntStateOf(0) }
     var hasMore by remember(query) { mutableStateOf(true) }
@@ -286,7 +306,6 @@ internal fun ForkServiceGridScreen(
         WatchedRepository.uiState
     }.collectAsStateWithLifecycle()
     val fullyWatchedSeriesKeys by WatchedRepository.fullyWatchedSeriesKeys.collectAsStateWithLifecycle()
-    val currentYear = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).year }
 
     fun loadNext() {
         if (loading || !hasMore) return
@@ -337,101 +356,13 @@ internal fun ForkServiceGridScreen(
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                         )
                     }
-                    LazyRow(
+                    Row(
+                        modifier = Modifier.padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        item {
-                            FilterMenu(
-                                label = "Type",
-                                selected = query.type,
-                                options = listOf(
-                                    FilterOption("Series and movies", "all"),
-                                    FilterOption("Series", "series"),
-                                    FilterOption("Movies", "movie"),
-                                ),
-                                onSelect = { query = query.copy(type = it) },
-                            )
-                        }
-                        item {
-                            FilterMenu(
-                                label = "Sort",
-                                selected = if (query.gems) "gems" else query.sort,
-                                options = listOf(
-                                    FilterOption("Popular", "popular"),
-                                    FilterOption("Newest", "newest"),
-                                    FilterOption("Top rated", "top"),
-                                    FilterOption("Hidden gems", "gems"),
-                                ),
-                                onSelect = { value ->
-                                    query = if (value == "gems") {
-                                        query.copy(gems = true)
-                                    } else {
-                                        query.copy(sort = value, gems = false)
-                                    }
-                                },
-                            )
-                        }
-                        item {
-                            FilterMenu(
-                                label = "Genre",
-                                selected = query.genre,
-                                options = listOf<FilterOption<String?>>(FilterOption("Any genre", null)) +
-                                    ForkServiceGenres.map { FilterOption<String?>(it.label, it.key) },
-                                onSelect = { query = query.copy(genre = it) },
-                            )
-                        }
-                        item {
-                            val years = listOf<FilterOption<Pair<Int?, Int?>>>(
-                                FilterOption("Any year", null to null),
-                                FilterOption("This year", currentYear to currentYear),
-                                FilterOption("Last 3 years", currentYear - 2 to currentYear),
-                                FilterOption("2010s", 2010 to 2019),
-                                FilterOption("2000s", 2000 to 2009),
-                                FilterOption("1990s", 1990 to 1999),
-                                FilterOption("Before 1990", null to 1989),
-                            )
-                            FilterMenu(
-                                label = "Year",
-                                selected = query.yearFrom to query.yearTo,
-                                options = years,
-                                onSelect = { (from, to) -> query = query.copy(yearFrom = from, yearTo = to) },
-                            )
-                        }
-                        item {
-                            FilterMenu(
-                                label = "Rating",
-                                selected = query.minRating,
-                                options = listOf<FilterOption<Int?>>(
-                                    FilterOption("Any rating", null),
-                                    FilterOption("6+", 6),
-                                    FilterOption("7+", 7),
-                                    FilterOption("8+", 8),
-                                ),
-                                onSelect = { query = query.copy(minRating = it) },
-                            )
-                        }
-                        item {
-                            FilterMenu(
-                                label = "Language",
-                                selected = query.language,
-                                options = listOf<FilterOption<String?>>(FilterOption("Any language", null), FilterOption("English", "en")) +
-                                    ForkLanguages.map { FilterOption<String?>(it.name, it.code) },
-                                onSelect = { query = query.copy(language = it) },
-                            )
-                        }
-                        if (ForkServiceNetworks.containsKey(query.providerId)) {
-                            item {
-                                Chip(
-                                    label = "Originals only",
-                                    selected = query.originals,
-                                    onClick = { query = query.copy(originals = !query.originals) },
-                                )
-                            }
-                        }
-                        item {
-                            Chip(label = "Hide watched", selected = hideWatched, onClick = { hideWatched = !hideWatched })
-                        }
+                        FiltersButton(count = query.activeFilters) { showFilters = true }
+                        Chip(label = "Hide watched", selected = hideWatched, onClick = { hideWatched = !hideWatched })
                     }
                 }
             }
@@ -463,35 +394,15 @@ internal fun ForkServiceGridScreen(
         }
         if (!useNativeNavigation) ForkBackButton(onBack, Modifier.align(Alignment.TopStart))
     }
-}
-
-@Composable
-private fun <T> FilterMenu(
-    label: String,
-    selected: T,
-    options: List<FilterOption<T>>,
-    onSelect: (T) -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    val current = options.firstOrNull { it.value == selected }
-    val isDefault = current == null || current == options.first()
-    Box {
-        Chip(
-            label = if (isDefault) label else current!!.label,
-            selected = !isDefault,
-            onClick = { open = true },
+    if (showFilters) {
+        ForkFilterSheet(
+            initial = query,
+            onApply = { next ->
+                showFilters = false
+                query = next
+            },
+            onDismiss = { showFilters = false },
         )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            options.forEach { option ->
-                DropdownMenuItem(
-                    text = { Text(if (option.value == selected) "✓  ${option.label}" else option.label) },
-                    onClick = {
-                        open = false
-                        if (option.value != selected) onSelect(option.value)
-                    },
-                )
-            }
-        }
     }
 }
 

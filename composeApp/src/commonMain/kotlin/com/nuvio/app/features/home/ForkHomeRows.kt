@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,7 +76,7 @@ internal fun ForkHomeRefreshEffect(progress: List<WatchProgressEntry>, watched: 
         // History loads in steps at launch; wait for it to settle.
         delay(1500)
         // Then check every few minutes. It only downloads when the saved Home is older than your
-        // refresh choice (Settings > Customise Home), or your recent titles changed.
+        // refresh choice (Settings > Enhanced), or your recent titles changed.
         while (true) {
             ForkHome.ensureFresh(latestSeeds)
             delay(5 * 60 * 1000L)
@@ -140,6 +141,7 @@ private fun ForkTop10Row(
     val numberSize = posterHeight * 0.62f
     val entries = remember(row.section.items) { row.section.items.withIndex().toList() }
     val numberColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+    val badges = ForkHomePrefsStore.prefs.top10Style == ForkTop10Style.Badges
     NuvioShelfSection(
         title = row.section.title,
         entries = entries,
@@ -150,8 +152,36 @@ private fun ForkTop10Row(
         key = { it.value.stableKey() },
     ) { (index, item) ->
         val number = (index + 1).toString()
+        if (badges) {
+            // Badges: a normal poster with its title, and a small rank badge in the corner.
+            Box {
+                ForkPosterCard(
+                    item = item,
+                    isWatched = forkIsWatched(item, watchedKeys, fullyWatchedSeriesKeys),
+                    onClick = onPosterClick?.let { { it(item) } },
+                    onLongClick = onPosterLongClick?.let { { it(item) } },
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = "#$number",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Black,
+                        color = Color.White,
+                    )
+                }
+            }
+            return@NuvioShelfSection
+        }
+        // Numbers: big outlined rank beside the poster, Netflix style. No title under the poster,
+        // so the number never runs into it.
         val numberWidth = if (number.length > 1) numberSize * 0.98f else numberSize * 0.56f
-        Box {
+        Box(contentAlignment = Alignment.BottomStart) {
             Text(
                 text = number,
                 style = TextStyle(
@@ -164,11 +194,12 @@ private fun ForkTop10Row(
                 color = numberColor,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.padding(top = posterHeight - numberSize * 0.86f),
+                modifier = Modifier.offset(y = numberSize * 0.12f),
             )
             ForkPosterCard(
                 item = item,
                 modifier = Modifier.padding(start = numberWidth * 0.78f),
+                showLabels = false,
                 isWatched = forkIsWatched(item, watchedKeys, fullyWatchedSeriesKeys),
                 onClick = onPosterClick?.let { { it(item) } },
                 onLongClick = onPosterLongClick?.let { { it(item) } },
@@ -186,21 +217,21 @@ private fun ForkServicesRow(row: ForkHomeRowUi, sectionPadding: Dp) {
         modifier = Modifier.padding(bottom = 16.dp),
         headerHorizontalPadding = sectionPadding,
         rowContentPadding = PaddingValues(horizontal = sectionPadding),
-        itemSpacing = 14.dp,
+        itemSpacing = 16.dp,
         key = { it.id },
     ) { service ->
         Column(
             modifier = Modifier
-                .width(72.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .width(88.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .clickable { ForkHome.openService(service) },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(64.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .size(80.dp)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(Color.White.copy(alpha = 0.08f)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -221,7 +252,7 @@ private fun ForkServicesRow(row: ForkHomeRowUi, sectionPadding: Dp) {
             }
             Text(
                 text = service.name,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
@@ -281,8 +312,10 @@ internal fun ForkPosterCard(
     isWatched: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    showLabels: Boolean = true,
 ) {
     val style = rememberPosterCardStyleUiState()
+    val labels = showLabels && !style.hideLabelsEnabled
     DetailsIdWarmupEffect(item)
     NuvioPosterCard(
         title = item.name,
@@ -290,8 +323,8 @@ internal fun ForkPosterCard(
         modifier = modifier,
         fallbackImageUrl = item.rawPosterUrl,
         shape = NuvioPosterShape.Poster,
-        detailLine = if (style.hideLabelsEnabled) null else item.releaseInfo?.let { formatReleaseDateForDisplay(it) },
-        showTitleBelow = !style.hideLabelsEnabled,
+        detailLine = if (labels) item.releaseInfo?.let { formatReleaseDateForDisplay(it) } else null,
+        showTitleBelow = labels,
         isWatched = isWatched,
         onClick = onClick,
         onLongClick = onLongClick,

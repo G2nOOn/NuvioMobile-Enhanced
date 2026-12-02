@@ -1,6 +1,8 @@
 package com.nuvio.app.features.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.foundation.clickable
@@ -18,12 +20,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeJoin
@@ -70,6 +75,8 @@ internal fun HomeUiState.withForkHome(fork: ForkHomeUi): HomeUiState =
 internal fun ForkHomeRefreshEffect(progress: List<WatchProgressEntry>, watched: List<WatchedItem>) {
     if (!ForkHome.enabled) return
     val seeds = remember(progress, watched) { ForkHome.seedsFrom(progress, watched) }
+    val series = remember(progress) { ForkHome.seriesFrom(progress) }
+    androidx.compose.runtime.SideEffect { ForkHome.seriesProgress = series }
     val latestSeeds by rememberUpdatedState(seeds)
     LaunchedEffect(Unit) { ForkHome.applyPosterDefaultsOnce() }
     LaunchedEffect(seeds.take(3).map { it.id }) {
@@ -102,6 +109,12 @@ internal fun LazyListScope.forkHomeRows(
         item(key = "fork_row_${row.key}", contentType = "fork_${row.style}") {
             when (row.style) {
                 ForkHomeRowStyle.Services -> ForkServicesRow(row = row, sectionPadding = sectionPadding)
+                ForkHomeRowStyle.NewEpisodes -> ForkNewEpisodesRow(
+                    row = row,
+                    sectionPadding = sectionPadding,
+                    onPosterClick = open,
+                    onPosterLongClick = onPosterLongClick,
+                )
                 ForkHomeRowStyle.Top10 -> ForkTop10Row(
                     row = row,
                     sectionPadding = sectionPadding,
@@ -393,4 +406,99 @@ internal fun forkPosterActions(preview: MetaPreview): List<com.nuvio.app.core.ui
             ),
         )
     }
+
+/** New episodes: your series with an episode you haven't seen yet. A "NEW" tag, and "S7 E5" under it. */
+@Composable
+private fun ForkNewEpisodesRow(
+    row: ForkHomeRowUi,
+    sectionPadding: Dp,
+    onPosterClick: ((MetaPreview) -> Unit)?,
+    onPosterLongClick: ((MetaPreview) -> Unit)?,
+) {
+    NuvioShelfSection(
+        title = row.section.title,
+        entries = row.section.items,
+        modifier = Modifier.padding(bottom = 12.dp),
+        headerHorizontalPadding = sectionPadding,
+        rowContentPadding = PaddingValues(horizontal = sectionPadding),
+        key = { it.stableKey() },
+    ) { item ->
+        Box {
+            ForkPosterCard(
+                item = item,
+                onClick = onPosterClick?.let { { it(item) } },
+                onLongClick = onPosterLongClick?.let { { it(item) } },
+            )
+            Box(
+                modifier = Modifier
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0xFF1DB954))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            ) {
+                Text(
+                    text = "NEW",
+                    fontSize = 10.sp,
+                    lineHeight = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.5.sp,
+                    color = Color.White,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Where to watch: logos of your streaming services that have this title. Always the same
+ * height (so the page never jumps); the logos fade in. Tap one to open that service.
+ */
+@Composable
+internal fun ForkWhereToWatch(type: String, id: String, name: String, modifier: Modifier = Modifier) {
+    var services by remember(type, id) { mutableStateOf<List<ForkHomeService>?>(null) }
+    LaunchedEffect(type, id) {
+        services = ForkHome.whereToWatch(type, id, name)
+    }
+    val found = services
+    val alpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (found == null) 0f else 1f,
+        animationSpec = androidx.compose.animation.core.tween(260),
+        label = "fork_where_to_watch",
+    )
+    Row(
+        modifier = modifier.height(30.dp).graphicsLayer { this.alpha = alpha },
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when {
+            found == null -> Unit
+            found.isEmpty() -> Text(
+                text = "Not on your services",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            )
+            else -> found.take(6).forEach { service ->
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable { ForkHome.openService(service) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (service.logo != null) {
+                        AsyncImage(
+                            model = service.logo,
+                            contentDescription = service.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Text(service.name.take(1), style = MaterialTheme.typography.labelMedium, color = Color.White)
+                    }
+                }
+            }
+        }
+    }
+}
 

@@ -35,6 +35,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.minus
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -68,6 +69,8 @@ internal data class ForkHomeTitle(
     val genreIds: List<Int> = emptyList(),
     val language: String? = null,
     val imdbId: String? = null,
+    /** "S7 E5" on New episodes cards (shown instead of the year). */
+    val badge: String? = null,
 )
 
 @Serializable
@@ -94,6 +97,7 @@ internal object ForkHomeRowStyle {
     const val Posters = "posters"
     const val Top10 = "top10"
     const val Services = "services"
+    const val NewEpisodes = "new_episodes"
 }
 
 @Serializable
@@ -124,6 +128,9 @@ internal data class ForkHomeUi(
     val rows: List<ForkHomeRowUi> = emptyList(),
 )
 
+/** The furthest episode you've watched of a series, for the New episodes row. */
+internal data class ForkSeriesProgress(val id: String, val name: String, val season: Int, val episode: Int, val watchedAtMs: Long)
+
 /** A title from your history that seeds the personal rows. */
 @Serializable
 internal data class ForkHomeSeed(val id: String, val type: String, val name: String)
@@ -134,7 +141,7 @@ internal object ForkHome {
     private const val SnapshotKey = "fork_tmdb_home_snapshot_v1"
     private const val ImageBase = "https://image.tmdb.org/t/p/"
     /** Bump when the way Home is built changes (2: more streaming services, new Auto country). */
-    private const val BuildVersion = 4 // 3: only the owner's streaming services; 4: + Sun NXT
+    private const val BuildVersion = 5 // 3: only the owner's streaming services; 4: + Sun NXT; 5: + ZEE5, New episodes
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -238,6 +245,27 @@ internal object ForkHome {
         }
         return seeds.values.filter { it.name.isNotBlank() }.take(12)
     }
+
+    /** Series you've been watching, each with the furthest episode watched (newest first). */
+    fun seriesFrom(progress: List<WatchProgressEntry>): List<ForkSeriesProgress> =
+        progress
+            .filter { it.seasonNumber != null && it.episodeNumber != null && it.parentMetaId.isNotBlank() }
+            .groupBy { it.parentMetaId }
+            .map { (id, entries) ->
+                val furthest = entries.maxWith(compareBy({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }))
+                ForkSeriesProgress(
+                    id = id,
+                    name = furthest.title,
+                    season = furthest.seasonNumber ?: 0,
+                    episode = furthest.episodeNumber ?: 0,
+                    watchedAtMs = entries.maxOf { it.lastUpdatedEpochMs },
+                )
+            }
+            .sortedByDescending { it.watchedAtMs }
+            .take(15)
+
+    /** Set by Home from your watch history; read when Home is rebuilt. */
+    var seriesProgress: List<ForkSeriesProgress> = emptyList()
 
     private fun usableSeeds(seeds: List<ForkHomeSeed>): List<ForkHomeSeed> {
         val prefs = ForkHomePrefsStore.prefs
@@ -440,6 +468,7 @@ internal object ForkHome {
             }
         }
         val services = async { services() }
+        val newEpisodes = async { newEpisodes(today) }
 
         // Personal: recommendations for your most recent titles.
         val resolvedSeeds = seeds.take(6).map { seed ->
@@ -523,6 +552,7 @@ internal object ForkHome {
         )
 
         val rows = buildList {
+            add(ForkHomeRow(key = "new_episodes", title = "New episodes", style = ForkHomeRowStyle.NewEpisodes, titles = newEpisodes.await()))
             add(top10)
             because.getOrNull(0)?.let { add(it) }
             add(pickedRow)
@@ -543,7 +573,7 @@ internal object ForkHome {
             genreRows.drop(5).forEach { add(it) }
             add(ForkHomeRow(key = "soon", title = "Coming soon", titles = upcoming.await()))
         }.map { row -> row.copy(titles = row.titles.distinctBy { it.key() }.take(20)) }
-            .filter { it.titles.size >= 4 || it.services.isNotEmpty() }
+            .filter { it.titles.size >= 4 || it.services.isNotEmpty() || (it.style == ForkHomeRowStyle.NewEpisodes && it.titles.isNotEmpty()) }
 
         // Hero: today's trending, mixed with your picks. IMDb ids are looked up now so the hero
         // gets its logo and ratings like before, and opens without a wait.
@@ -662,6 +692,100 @@ internal object ForkHome {
             while (pageCache.size > pageCacheLimit) pageCache.remove(pageCache.keys.first())
         }
         return value
+    }
+
+    // ---------------------------------------------------------------- new episodes
+
+    /**
+     * Series you watch that have an episode newer than the furthest one you've watched, aired
+     * in the last 60 days. Newest first. Debug: "new episodes: ...".
+     */
+    private suspend fun newEpisodes(today: String): List<ForkHomeTitle> = coroutineScope {
+        val apiKey = TmdbSettingsRepository.effectiveApiKey().takeIf(String::isNotBlank) ?: return@coroutineScope emptyList()
+        val language = currentLanguage()
+        val since = runCatching {
+            kotlinx.datetime.LocalDate.parse(today).minus(kotlinx.datetime.DatePeriod(days = 60)).toString()
+        }.getOrDefault("0000-00-00")
+        val checked = seriesProgress.map { series ->
+            async {
+                val tmdbId = limit.withPermit {
+                    runCatching { TmdbService.ensureTmdbId(series.id, "tv") }.getOrNull()
+                }?.toIntOrNull() ?: return@async null
+                val url = buildTmdbUrl("tv/$tmdbId", apiKey, mapOf("language" to language))
+                val show = limit.withPermit {
+                    runCatching { json.decodeFromString<TmdbShow>(httpGetText(url)) }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrNull()
+                } ?: return@async null
+                val last = show.lastEpisode ?: return@async null
+                val aired = last.airDate.orEmpty()
+                val newer = last.season > series.season || (last.season == series.season && last.episode > series.episode)
+                val recent = aired.isNotEmpty() && aired <= today && aired >= since
+                log(
+                    "new episodes: ${series.name} watched S${series.season}E${series.episode}, latest " +
+                        "S${last.season}E${last.episode} ($aired) -> ${if (newer && recent) "NEW" else "no"}",
+                )
+                if (!newer || !recent || show.posterPath == null) return@async null
+                aired to ForkHomeTitle(
+                    tmdbId = tmdbId,
+                    type = "series",
+                    name = show.name ?: series.name,
+                    poster = show.posterPath,
+                    backdrop = show.backdropPath,
+                    overview = show.overview,
+                    date = show.firstAirDate,
+                    rating = show.voteAverage,
+                    votes = show.voteCount ?: 0,
+                    popularity = show.popularity ?: 0.0,
+                    genreIds = show.genres.map { it.id },
+                    imdbId = series.id.takeIf { it.startsWith("tt") },
+                    badge = "S${last.season} E${last.episode}",
+                )
+            }
+        }.awaitAll().filterNotNull()
+        checked.sortedByDescending { it.first }.map { it.second }
+    }
+
+    // ---------------------------------------------------------------- where to watch
+
+    private val whereCache = HashMap<String, List<ForkHomeService>>()
+
+    /**
+     * Which of your streaming services have this title (in each service's country: your chosen
+     * one, or Auto). Debug: "where to watch: ...".
+     */
+    suspend fun whereToWatch(type: String, id: String, name: String): List<ForkHomeService> {
+        val key = "$type:$id"
+        whereCache[key]?.let { return it }
+        val apiKey = TmdbSettingsRepository.effectiveApiKey().takeIf(String::isNotBlank) ?: return emptyList()
+        val mediaType = if (type.isSeries()) "tv" else "movie"
+        val tmdbId = if (id.startsWith("tmdb:")) {
+            id.removePrefix("tmdb:")
+        } else {
+            runCatching { TmdbService.ensureTmdbId(id, mediaType) }.getOrNull()
+        } ?: return emptyList()
+        val url = buildTmdbUrl("$mediaType/$tmdbId/watch/providers", apiKey, emptyMap())
+        val regions = limit.withPermit {
+            runCatching { json.decodeFromString<TmdbWatchProviders>(httpGetText(url)).results }
+                .onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    log("where to watch: $name failed: ${it.message}")
+                }
+                .getOrNull()
+        } ?: return emptyList()
+        val prefs = ForkHomePrefsStore.prefs
+        val services = allServices
+            .filter { it.id !in prefs.hiddenServices }
+            .sortedBy { service -> prefs.serviceOrder.indexOf(service.id).let { if (it < 0) 999 else it } }
+        val found = services.mapNotNull { service ->
+            val region = prefs.serviceRegion ?: service.region
+            val offers = regions[region] ?: return@mapNotNull null
+            val ids = (offers.flatrate + offers.free + offers.ads).map { it.providerId }
+            if (service.id in ids) service.copy(region = region) else null
+        }
+        log("where to watch: $name -> ${found.joinToString { "${it.name} (${it.region})" }.ifEmpty { "none of your services" }}")
+        whereCache[key] = found
+        return found
     }
 
     // ---------------------------------------------------------------- TMDB
@@ -805,7 +929,8 @@ internal object ForkHome {
                     return@mapNotNull if (services.isEmpty()) null else row.copy(services = services)
                 }
                 val titles = row.titles.filter { it.visible(blockedIds, blockedGenres) }
-                if (titles.size < 4) null else row.copy(titles = if (row.style == ForkHomeRowStyle.Top10) titles.take(10) else titles)
+                val minimum = if (row.style == ForkHomeRowStyle.NewEpisodes) 1 else 4
+                if (titles.size < minimum) null else row.copy(titles = if (row.style == ForkHomeRowStyle.Top10) titles.take(10) else titles)
             }
         val removedTitles = rows.sumOf { row -> row.titles.count { !it.visible(blockedIds, blockedGenres) } }
         if (rows.isNotEmpty()) {
@@ -860,7 +985,7 @@ internal object ForkHome {
         poster = poster?.let { "${ImageBase}w500$it" },
         banner = backdrop?.let { "${ImageBase}${if (heroImages) "w1280" else "w780"}$it" },
         description = overview,
-        releaseInfo = date?.take(4)?.takeIf { it.length == 4 },
+        releaseInfo = badge ?: date?.take(4)?.takeIf { it.length == 4 },
         rawReleaseDate = date,
         popularity = popularity,
         voteCount = votes,
@@ -1116,6 +1241,43 @@ private data class TmdbItem(
     @SerialName("original_language") val originalLanguage: String? = null,
     val adult: Boolean = false,
 )
+
+@Serializable
+private data class TmdbShow(
+    val name: String? = null,
+    @SerialName("poster_path") val posterPath: String? = null,
+    @SerialName("backdrop_path") val backdropPath: String? = null,
+    val overview: String? = null,
+    @SerialName("first_air_date") val firstAirDate: String? = null,
+    @SerialName("vote_average") val voteAverage: Double? = null,
+    @SerialName("vote_count") val voteCount: Int? = null,
+    val popularity: Double? = null,
+    val genres: List<TmdbGenre> = emptyList(),
+    @SerialName("last_episode_to_air") val lastEpisode: TmdbEpisodeRef? = null,
+)
+
+@Serializable
+private data class TmdbGenre(val id: Int = 0)
+
+@Serializable
+private data class TmdbEpisodeRef(
+    @SerialName("air_date") val airDate: String? = null,
+    @SerialName("season_number") val season: Int = 0,
+    @SerialName("episode_number") val episode: Int = 0,
+)
+
+@Serializable
+private data class TmdbWatchProviders(val results: Map<String, TmdbWatchOffers> = emptyMap())
+
+@Serializable
+private data class TmdbWatchOffers(
+    val flatrate: List<TmdbOffer> = emptyList(),
+    val free: List<TmdbOffer> = emptyList(),
+    val ads: List<TmdbOffer> = emptyList(),
+)
+
+@Serializable
+private data class TmdbOffer(@SerialName("provider_id") val providerId: Int = 0)
 
 @Serializable
 private data class TmdbProviderList(val results: List<TmdbProvider> = emptyList())

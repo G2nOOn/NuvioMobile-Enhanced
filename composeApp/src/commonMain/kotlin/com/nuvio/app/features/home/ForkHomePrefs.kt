@@ -63,6 +63,7 @@ internal data class ForkHomeSlot(val key: String, val label: String)
 
 /** Every kind of Home row, in the default order. Language rows count as one ("languages"). */
 internal val ForkHomeSlots = listOf(
+    ForkHomeSlot("new_episodes", "New episodes"),
     ForkHomeSlot("top10", "Top 10 today"),
     ForkHomeSlot("because_1", "Because you watched (latest)"),
     ForkHomeSlot("picked", "Picked for you"),
@@ -273,6 +274,7 @@ internal val ForkWantedServices = listOf(
     ForkWantedService("Hotstar", setOf(122), setOf("hotstar", "disneyplushotstar")),
     ForkWantedService("SonyLIV", setOf(237), setOf("sonyliv")),
     ForkWantedService("Sun NXT", setOf(309), setOf("sunnxt")),
+    ForkWantedService("ZEE5", setOf(232), setOf("zee5")),
     ForkWantedService("Apple TV+", setOf(350), setOf("appletvplus")),
     ForkWantedService("Crunchyroll", setOf(283), setOf("crunchyroll")),
 )

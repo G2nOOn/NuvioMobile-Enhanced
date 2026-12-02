@@ -88,6 +88,8 @@ internal data class PosterTopData(
     val backdropUrl: String?,
     val logoUrl: String?,
     val genres: List<String>,
+    val type: String = "",
+    val id: String = "",
 )
 
 /**
@@ -105,6 +107,8 @@ internal fun posterTopData(type: String, id: String, meta: MetaDetails?): Poster
         backdropUrl = preview?.banner?.takeIf { it.isNotBlank() } ?: meta?.background?.takeIf { it.isNotBlank() },
         logoUrl = preview?.logo?.takeIf { it.isNotBlank() } ?: meta?.logo?.takeIf { it.isNotBlank() },
         genres = preview?.genres?.takeIf { it.isNotEmpty() } ?: meta?.genres.orEmpty(),
+        type = type,
+        id = id,
     )
 }
 
@@ -442,6 +446,16 @@ private fun ForkPosterTop(
                     .height(20.dp)
                     .graphicsLayer { alpha = genresAlpha },
             )
+            // Fork: which of your streaming services have it (fixed height, so nothing jumps).
+            if (data.id.isNotBlank() && com.nuvio.app.features.home.ForkHome.enabled) {
+                Spacer(modifier = Modifier.height(10.dp))
+                com.nuvio.app.features.home.ForkWhereToWatch(
+                    type = data.type,
+                    id = data.id,
+                    name = data.name,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

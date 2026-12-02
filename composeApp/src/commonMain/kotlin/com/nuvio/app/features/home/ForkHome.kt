@@ -143,7 +143,7 @@ internal object ForkHome {
     private const val SnapshotKey = "fork_tmdb_home_snapshot_v1"
     private const val ImageBase = "https://image.tmdb.org/t/p/"
     /** Bump when the way Home is built changes (2: more streaming services, new Auto country). */
-    private const val BuildVersion = 8 // 3: owner's services; 4: Sun NXT; 5: ZEE5, New episodes; 6: Top 10 series, your languages; 7: Global/USA/India; 8: Top 10 movies
+    private const val BuildVersion = 9 // 9: services in their home country; 3: owner's services; 4: Sun NXT; 5: ZEE5, New episodes; 6: Top 10 series, your languages; 7: Global/USA/India; 8: Top 10 movies
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -927,7 +927,7 @@ internal object ForkHome {
                 id = match.providerId,
                 name = wanted.name,
                 logo = match.logoPath?.let { "${ImageBase}w154$it" },
-                region = autoRegion(match.displayPriorities),
+                region = autoRegion(match.displayPriorities, wanted.home),
             )
         }.distinctBy { it.id }
         log("services: ${result.size} of ${ForkWantedServices.size}: ${result.joinToString { "${it.name} (#${it.id}, ${it.region})" }}")
@@ -938,10 +938,17 @@ internal object ForkHome {
      * The country a service uses on Global: where it's biggest worldwide, but the USA (then
      * India) when it's nearly as big there. Only the USA, India or the service's own country.
      */
-    private fun autoRegion(priorities: Map<String, Int>): String {
-        val best = priorities.values.minOrNull() ?: return "US"
-        RegionPreference.firstOrNull { region -> (priorities[region] ?: 999) <= best + 3 }?.let { return it }
-        return priorities.filterValues { it == best }.keys.minOrNull() ?: "US"
+    /**
+     * "Global": the service's home catalog (the USA, or India for the Indian services), else the
+     * other one of those two, else wherever TMDB ranks it highest. TMDB's ranks aren't comparable
+     * between countries (being 2nd of 5 services in Kosovo beat 20th of 60 in India), which put
+     * Sun NXT in Kosovo and Hulu in Japan with almost nothing to show.
+     */
+    private fun autoRegion(priorities: Map<String, Int>, home: String): String {
+        if (home in priorities) return home
+        RegionPreference.firstOrNull { it in priorities }?.let { return it }
+        val best = priorities.values.minOrNull() ?: return home
+        return priorities.filterValues { it == best }.keys.minOrNull() ?: home
     }
 
     private suspend fun providers(endpoint: String, apiKey: String): List<TmdbProvider> {

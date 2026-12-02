@@ -42,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
@@ -132,11 +133,8 @@ internal val VyseSorts = listOf(
     "votes" to "Most voted", "az" to "A–Z", "oldest" to "Oldest",
 )
 
-/** Discover's sorts: Vyse's six and more ("Box office" is movies only). */
-internal val DiscoverSorts = VyseSorts + listOf(
-    "gems" to "Hidden gems", "revenue" to "Box office", "lowest" to "Lowest rated",
-    "least" to "Least popular", "za" to "Z–A",
-)
+/** Discover's sorts: Vyse's six, Hidden gems and Box office (movies only). */
+internal val DiscoverSorts = VyseSorts + listOf("gems" to "Hidden gems", "revenue" to "Box office")
 
 private fun ForkServiceQuery.genreAvailable(genre: ForkFilterGenre): Boolean = when (type) {
     "movie" -> genre.movie != null
@@ -209,20 +207,24 @@ internal fun ForkFilterSheet(
         dragHandle = null,
     ) {
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.86f)) {
+            // Fork: the handle and title row stay put above the filters, so after scrolling
+            // down and back up you can still drag the sheet away from here, or tap the X. (With
+            // them inside the scroll, a swipe down often bounced the sheet back up.)
+            SheetHeader(
+                active = draft.activeFilters > 0,
+                onReset = {
+                    val next = draft.cleared()
+                    draft = next
+                    onChange(next)
+                },
+                onClose = { close() },
+            )
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
-                    .padding(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 18.dp),
+                    .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .size(width = 38.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(VyseColors.strokeHi),
-                )
-                Spacer(Modifier.height(14.dp))
                 FilterPanel(query = draft, onChanged = { next ->
                     draft = next
                     onChange(next)
@@ -257,6 +259,45 @@ internal fun ForkFilterSheet(
     }
 }
 
+/** Handle, "Filters", Reset and a close button: fixed at the top of the sheet. */
+@Composable
+private fun SheetHeader(active: Boolean, onReset: () -> Unit, onClose: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().padding(start = 18.dp, top = 10.dp, end = 8.dp, bottom = 4.dp)) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .size(width = 38.dp, height = 4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(VyseColors.strokeHi),
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Tune, contentDescription = null, tint = VyseColors.text, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Filters", style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = VyseColors.text))
+            Spacer(Modifier.weight(1f))
+            val resetAlpha by animateFloatAsState(if (active) 1f else 0f, tween(200))
+            Text(
+                "Reset",
+                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = VyseColors.accent),
+                modifier = Modifier
+                    .alpha(resetAlpha)
+                    .then(if (active) Modifier.clickable(indication = null, interactionSource = remember { MutableInteractionSource() }, onClick = onReset) else Modifier)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+            )
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = VyseColors.textDim, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
 /** Vyse's `_FilterPanel`. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -276,22 +317,6 @@ private fun FilterPanel(query: ForkServiceQuery, onChanged: (ForkServiceQuery) -
     val yearOptions = remember(thisYear) { listOf<Pair<Int?, String>>(null to "Any") + (thisYear + 2 downTo 1920).map { it to "$it" } }
 
     Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Tune, contentDescription = null, tint = VyseColors.text, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Filters", style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = VyseColors.text))
-            Spacer(Modifier.weight(1f))
-            val active = q.activeFilters > 0
-            val resetAlpha by animateFloatAsState(if (active) 1f else 0f, tween(200))
-            Text(
-                "Reset",
-                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = VyseColors.accent),
-                modifier = Modifier
-                    .alpha(resetAlpha)
-                    .then(if (active) Modifier.clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onChanged(q.cleared()) } else Modifier),
-            )
-        }
-
         FilterLabel("Type")
         Segmented(
             options = listOf("All", "Movies", "TV Shows"),
@@ -379,13 +404,6 @@ private fun FilterPanel(query: ForkServiceQuery, onChanged: (ForkServiceQuery) -
             style = TextStyle(fontSize = 11.5.sp, color = VyseColors.textFaint),
         )
 
-        FilterLabel("Number of ratings")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf<Pair<String, Int?>>("Auto" to null, "100+" to 100, "1K+" to 1000, "10K+" to 10000).forEach { (label, v) ->
-                VyseChip(label = label, selected = q.minVotes == v) { onChanged(q.copy(minVotes = v)) }
-            }
-        }
-
         FilterLabel("Original language")
         // Fork: "Your languages" (English + your language rows) is the default, so other
         // countries' shows (e.g. Chinese dramas on Prime) stay out unless you ask for them.
@@ -413,35 +431,7 @@ private fun FilterPanel(query: ForkServiceQuery, onChanged: (ForkServiceQuery) -
             },
         )
 
-        // ---- Fork: Discover's in-depth filters (beyond Vyse's), in the same look.
-        val showMovieOnly = q.type != "series"
-        val showSeriesOnly = q.type != "movie"
-        val movieNote = if (q.type == "all") " (movies only)" else ""
-        val seriesNote = if (q.type == "all") " (series only)" else ""
-
-        FilterLabel("Leave out genres")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ForkFilterGenres.filter { q.genreAvailable(it) }.forEach { g ->
-                val on = g.key in q.excludeGenres
-                VyseChip(label = g.label, selected = on) {
-                    onChanged(
-                        if (on) q.copy(excludeGenres = q.excludeGenres - g.key)
-                        else q.copy(excludeGenres = q.excludeGenres + g.key, genres = q.genres - g.key),
-                    )
-                }
-            }
-        }
-
-        FilterLabel("Runtime")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ForkRuntimes.forEach { (label, from, to) ->
-                val on = q.runtimeMin == from && q.runtimeMax == to
-                VyseChip(label = label, selected = on) {
-                    onChanged(if (on) q.copy(runtimeMin = null, runtimeMax = null) else q.copy(runtimeMin = from, runtimeMax = to))
-                }
-            }
-        }
-
+        // ---- Fork: a few more than Vyse (trimmed to the useful ones on 2 Dec).
         FilterLabel("Country of origin")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ForkCountries.forEach { (code, label) ->
@@ -460,62 +450,7 @@ private fun FilterPanel(query: ForkServiceQuery, onChanged: (ForkServiceQuery) -
             }
         }
 
-        FilterLabel("Studios")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ForkDiscoverThemes.filter { it.studio }.forEach { t ->
-                val on = t.key in q.themes
-                VyseChip(label = t.label, selected = on) { onChanged(q.copy(themes = if (on) q.themes - t.key else q.themes + t.key)) }
-            }
-        }
-
-        if (showMovieOnly) {
-            FilterLabel("Cast & crew$movieNote")
-            PeoplePicker(picked = q.people, onChanged = { onChanged(q.copy(people = it)) })
-
-            FilterLabel("Age rating (US)$movieNote")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ForkCertifications.forEach { c ->
-                    val on = c in q.certifications
-                    VyseChip(label = c, selected = on) {
-                        onChanged(q.copy(certifications = if (on) q.certifications - c else q.certifications + c))
-                    }
-                }
-            }
-
-            FilterLabel("Released$movieNote")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ForkReleaseTypes.forEach { (id, label) ->
-                    val on = id in q.releaseTypes
-                    VyseChip(label = label, selected = on) {
-                        onChanged(q.copy(releaseTypes = if (on) q.releaseTypes - id else q.releaseTypes + id))
-                    }
-                }
-            }
-        }
-
-        if (showSeriesOnly) {
-            FilterLabel("Series status$seriesNote")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ForkTvStatuses.forEach { (id, label) ->
-                    val on = id in q.tvStatus
-                    VyseChip(label = label, selected = on) {
-                        onChanged(q.copy(tvStatus = if (on) q.tvStatus - id else q.tvStatus + id))
-                    }
-                }
-            }
-
-            FilterLabel("Kind of series$seriesNote")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ForkTvTypes.forEach { (id, label) ->
-                    val on = id in q.tvTypes
-                    VyseChip(label = label, selected = on) {
-                        onChanged(q.copy(tvTypes = if (on) q.tvTypes - id else q.tvTypes + id))
-                    }
-                }
-            }
-        }
-
-        FilterLabel("Your list")
+        FilterLabel("Watched")
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "Hide what you've watched",
@@ -523,73 +458,6 @@ private fun FilterPanel(query: ForkServiceQuery, onChanged: (ForkServiceQuery) -
                 modifier = Modifier.weight(1f),
             )
             VyseToggle(value = q.hideWatched) { onChanged(q.copy(hideWatched = it)) }
-        }
-    }
-}
-
-/** "Cast & crew": type a name, tap a match. Picked people show as chips you can tap to remove. */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PeoplePicker(picked: List<ForkPerson>, onChanged: (List<ForkPerson>) -> Unit) {
-    var text by remember { mutableStateOf("") }
-    var hits by remember { mutableStateOf<List<ForkPersonHit>>(emptyList()) }
-    var searching by remember { mutableStateOf(false) }
-    LaunchedEffect(text) {
-        val name = text.trim()
-        if (name.length < 2) {
-            hits = emptyList()
-            searching = false
-            return@LaunchedEffect
-        }
-        searching = true
-        delay(400)
-        hits = ForkHome.searchPeople(name)
-        searching = false
-    }
-    val shape = RoundedCornerShape(8.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(34.dp)
-            .clip(shape)
-            .background(Color.White.copy(alpha = 0.05f))
-            .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(modifier = Modifier.weight(1f)) {
-            if (text.isEmpty()) {
-                Text("Search an actor or director", style = TextStyle(fontSize = 12.5.sp, color = VyseColors.textFaint))
-            }
-            BasicTextField(
-                value = text,
-                onValueChange = { text = it },
-                singleLine = true,
-                textStyle = TextStyle(fontSize = 12.5.sp, color = VyseColors.text),
-                cursorBrush = SolidColor(VyseColors.accent),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        if (searching) CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.5.dp, color = VyseColors.textFaint)
-    }
-    val shown = hits.filter { hit -> picked.none { it.id == hit.id } }
-    if (shown.isNotEmpty()) {
-        Spacer(Modifier.height(8.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            shown.forEach { hit ->
-                VyseChip(label = hit.name + (hit.department?.let { " · $it" } ?: ""), selected = false) {
-                    onChanged(picked + ForkPerson(hit.id, hit.name))
-                    text = ""
-                }
-            }
-        }
-    }
-    if (picked.isNotEmpty()) {
-        Spacer(Modifier.height(8.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            picked.forEach { person ->
-                VyseChip(label = "${person.name}  ✕", selected = true) { onChanged(picked - person) }
-            }
         }
     }
 }

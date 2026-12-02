@@ -86,31 +86,19 @@ internal data class ForkDiscoverTheme(val key: String, val label: String, val se
 internal val ForkDiscoverThemes = listOf(
     ForkDiscoverTheme("true_story", "Based on a true story", "based on true story"),
     ForkDiscoverTheme("book", "Based on a book", "based on novel or book"),
-    ForkDiscoverTheme("comic", "Based on a comic", "based on comic"),
     ForkDiscoverTheme("superhero", "Superhero", "superhero"),
     ForkDiscoverTheme("time_travel", "Time travel", "time travel"),
-    ForkDiscoverTheme("time_loop", "Time loop", "time loop"),
     ForkDiscoverTheme("heist", "Heist", "heist"),
     ForkDiscoverTheme("serial_killer", "Serial killer", "serial killer"),
     ForkDiscoverTheme("twist", "Twist ending", "twist ending"),
     ForkDiscoverTheme("revenge", "Revenge", "revenge"),
     ForkDiscoverTheme("survival", "Survival", "survival"),
     ForkDiscoverTheme("dystopia", "Dystopia", "dystopia"),
-    ForkDiscoverTheme("post_apocalyptic", "Post-apocalyptic", "post-apocalyptic future"),
     ForkDiscoverTheme("zombie", "Zombies", "zombie"),
     ForkDiscoverTheme("space", "Space", "outer space"),
-    ForkDiscoverTheme("ai", "Artificial intelligence", "artificial intelligence (a.i.)"),
     ForkDiscoverTheme("coming_of_age", "Coming of age", "coming of age"),
-    ForkDiscoverTheme("high_school", "High school", "high school"),
     ForkDiscoverTheme("sports", "Sports", "sports"),
-    ForkDiscoverTheme("martial_arts", "Martial arts", "martial arts"),
     ForkDiscoverTheme("gangster", "Gangster", "gangster"),
-    ForkDiscoverTheme("courtroom", "Courtroom", "courtroom"),
-    ForkDiscoverTheme("biography", "Biography", "biography"),
-    ForkDiscoverTheme("small_town", "Small town", "small town"),
-    ForkDiscoverTheme("road_trip", "Road trip", "road trip"),
-    ForkDiscoverTheme("sequel", "Sequel", "sequel"),
-    ForkDiscoverTheme("remake", "Remake", "remake"),
     ForkDiscoverTheme("marvel", "Marvel Studios", "Marvel Studios", studio = true),
     ForkDiscoverTheme("dc", "DC", "DC Studios", studio = true),
     ForkDiscoverTheme("pixar", "Pixar", "Pixar", studio = true),
@@ -140,11 +128,8 @@ internal val ForkRuntimes = listOf<Triple<String, Int?, Int?>>(
 )
 
 internal val ForkCountries = listOf(
-    "US" to "USA", "IN" to "India", "GB" to "UK", "KR" to "Korea", "JP" to "Japan", "CA" to "Canada",
-    "AU" to "Australia", "FR" to "France", "ES" to "Spain", "DE" to "Germany", "IT" to "Italy",
-    "CN" to "China", "HK" to "Hong Kong", "TW" to "Taiwan", "TH" to "Thailand", "TR" to "Turkey",
-    "MX" to "Mexico", "BR" to "Brazil", "SE" to "Sweden", "DK" to "Denmark", "NO" to "Norway",
-    "IE" to "Ireland", "NZ" to "New Zealand",
+    "US" to "USA", "IN" to "India", "GB" to "UK", "KR" to "Korea", "JP" to "Japan",
+    "ES" to "Spain", "FR" to "France", "CA" to "Canada", "AU" to "Australia",
 )
 
 internal val ForkCertifications = listOf("G", "PG", "PG-13", "R", "NC-17", "NR")

@@ -260,7 +260,8 @@ internal object ForkTop10Style {
 // -------------------------------------------------------------------- streaming services
 
 /** One of the owner's streaming services: TMDB provider ids, and names it may go by (normalised). */
-internal data class ForkWantedService(val name: String, val ids: Set<Int>, val names: Set<String>)
+/** [home]: the country whose catalog "Global" uses (India for the Indian services, else the USA). */
+internal data class ForkWantedService(val name: String, val ids: Set<Int>, val names: Set<String>, val home: String = "US")
 
 /** The only services shown, in this order (the owner's list, 2 Dec; Sun NXT added 2 Dec). */
 internal val ForkWantedServices = listOf(
@@ -268,14 +269,14 @@ internal val ForkWantedServices = listOf(
     ForkWantedService("Prime Video", setOf(9, 119), setOf("amazonprimevideo", "primevideo")),
     ForkWantedService("HBO Max", setOf(1899, 384), setOf("hbomax", "max")),
     ForkWantedService("Disney+", setOf(337), setOf("disneyplus")),
-    ForkWantedService("JioHotstar", emptySet(), setOf("jiohotstar")),
+    ForkWantedService("JioHotstar", emptySet(), setOf("jiohotstar"), home = "IN"),
     ForkWantedService("Paramount+", setOf(531), setOf("paramountplus")),
     ForkWantedService("Hulu", setOf(15), setOf("hulu")),
     ForkWantedService("Peacock", setOf(386), setOf("peacock", "peacockpremium")),
-    ForkWantedService("Hotstar", setOf(122), setOf("hotstar", "disneyplushotstar")),
-    ForkWantedService("SonyLIV", setOf(237), setOf("sonyliv")),
-    ForkWantedService("Sun NXT", setOf(309), setOf("sunnxt")),
-    ForkWantedService("ZEE5", setOf(232), setOf("zee5")),
+    ForkWantedService("Hotstar", setOf(122), setOf("hotstar", "disneyplushotstar"), home = "IN"),
+    ForkWantedService("SonyLIV", setOf(237), setOf("sonyliv"), home = "IN"),
+    ForkWantedService("Sun NXT", setOf(309), setOf("sunnxt"), home = "IN"),
+    ForkWantedService("ZEE5", setOf(232), setOf("zee5"), home = "IN"),
     ForkWantedService("Apple TV+", setOf(350), setOf("appletvplus")),
     ForkWantedService("Crunchyroll", setOf(283), setOf("crunchyroll")),
 )

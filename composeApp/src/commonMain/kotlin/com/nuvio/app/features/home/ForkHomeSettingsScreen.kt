@@ -1,6 +1,5 @@
 package com.nuvio.app.features.home
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,47 +19,36 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.nuvio.app.core.ui.Chip
 import com.nuvio.app.core.ui.smooth.SmoothnessMode
 import com.nuvio.app.features.settings.SettingsChipRow
 import com.nuvio.app.features.settings.SettingsGroup
 import com.nuvio.app.features.settings.SettingsGroupDivider
-import com.nuvio.app.features.settings.SettingsNavigationRow
 import com.nuvio.app.features.settings.SettingsSection
 import com.nuvio.app.features.settings.SettingsSwitchRow
-import com.nuvio.app.features.watchprogress.ContinueWatchingPreferencesRepository
-import com.nuvio.app.features.watchprogress.ContinueWatchingSectionStyle
 import com.nuvio.app.navigation.LocalUseNativeNavigation
-import kotlin.time.Clock
 
 /**
- * Fork: Settings > Enhanced. Everything this version adds, in one place: smoothness, the
- * "For You" Home, streaming services and their pages. Debug lines: tag "TmdbHome".
+ * Fork: Settings > Enhanced. Only the essentials (trimmed 2 Dec): speed, For You Home and its
+ * rows, what shapes the picks, not interested, streaming services and their country.
+ * Debug lines: tag "TmdbHome".
  */
 @Composable
 internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
     val prefs = ForkHomePrefsStore.prefs
     val useNativeNavigation = LocalUseNativeNavigation.current
-    val cwPrefs by ContinueWatchingPreferencesRepository.uiState.collectAsStateWithLifecycle()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isTablet = maxWidth >= 600.dp
@@ -85,127 +73,65 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            // ---------------------------------------------------------------- smoothness
+            // ---------------------------------------------------------------- speed
             item {
                 val reason = SmoothnessMode.deviceReason
                 val autoNote = if (!SmoothnessMode.userEnabled && SmoothnessMode.automatic && reason != null) {
-                    "On now: ${reason.label}."
+                    " On now: ${reason.label}."
                 } else {
-                    null
+                    ""
                 }
-                SettingsSection(title = "SPEED AND LOOK", isTablet = isTablet) {
+                SettingsSection(title = "SPEED", isTablet = isTablet) {
                     SettingsGroup(isTablet = isTablet) {
                         SettingsSwitchRow(
                             title = "Smoothness mode",
-                            description = "Smoother scrolling. Swaps the live glass blur and text shadows for a " +
-                                "lighter frosted look. Your glass settings are kept for when you turn it off.",
+                            description = "Smoother scrolling: a lighter frosted look instead of the live glass blur. " +
+                                "Also turns on by itself in Low Power Mode or when the phone gets warm.$autoNote",
                             checked = SmoothnessMode.userEnabled,
                             isTablet = isTablet,
                             onCheckedChange = SmoothnessMode::updateUserEnabled,
                         )
                         SettingsGroupDivider(isTablet = isTablet)
                         SettingsSwitchRow(
-                            title = "Turn on automatically",
-                            description = listOfNotNull(
-                                "When your iPhone is in Low Power Mode, has Reduce Transparency on, or gets warm.",
-                                autoNote,
-                            ).joinToString(" "),
-                            checked = SmoothnessMode.automatic,
-                            enabled = !SmoothnessMode.userEnabled,
-                            isTablet = isTablet,
-                            onCheckedChange = SmoothnessMode::updateAutomatic,
-                        )
-                        SettingsGroupDivider(isTablet = isTablet)
-                        SettingsSwitchRow(
                             title = "On mobile data, only essentials",
-                            description = "On mobile data, only loads what you open. On Wi-Fi the app also prepares " +
-                                "Home rows below the screen and the titles on screen (their backdrops and IDs), so " +
-                                "they open instantly.",
+                            description = "On mobile data, only loads what you open. On Wi-Fi it also gets the " +
+                                "titles on screen ready, so they open instantly.",
                             checked = SmoothnessMode.mobileEssentialsOnly,
                             isTablet = isTablet,
                             onCheckedChange = SmoothnessMode::updateMobileEssentialsOnly,
-                        )
-                        SettingsGroupDivider(isTablet = isTablet)
-                        SettingsSwitchRow(
-                            title = "Poster style details page",
-                            description = "Titles open with their poster on blurred artwork, gliding in from the " +
-                                "card you tapped. Off: the full-width backdrop. Phones only.",
-                            checked = SmoothnessMode.posterDetails,
-                            isTablet = isTablet,
-                            onCheckedChange = SmoothnessMode::updatePosterDetails,
                         )
                     }
                 }
             }
 
-            // ---------------------------------------------------------------- basics
+            // ---------------------------------------------------------------- home
             item {
-                SettingsSection(title = "FOR YOU HOME", isTablet = isTablet) {
+                SettingsSection(title = "HOME", isTablet = isTablet) {
                     SettingsGroup(isTablet = isTablet) {
                         SettingsSwitchRow(
                             title = "For You Home",
-                            description = "Off: your addon and collection rows come back.",
+                            description = "Rows picked from what you watch, plus your streaming services. " +
+                                "Off: your addon rows come back.",
                             checked = ForkHome.enabled,
                             isTablet = isTablet,
                             onCheckedChange = ForkHome::updateEnabled,
                         )
                         SettingsGroupDivider(isTablet = isTablet)
-                        SettingsNavigationRow(
-                            title = "Refresh now",
-                            description = if (ForkHome.rebuilding) "Updating…" else updatedAgo(ForkHome.lastBuiltAtMs),
-                            isTablet = isTablet,
-                            onClick = { ForkHome.ensureFresh(ForkHome.recentSeeds, force = true) },
-                        )
-                        SettingsGroupDivider(isTablet = isTablet)
+                        val languages = ForkHome.currentLanguages()
                         SettingsChipRow(
-                            title = "Refresh every",
-                            description = "Home updates from TMDB in the background this often. On mobile data " +
-                                "with \"only essentials\" on, half as often. It also updates when you start " +
-                                "watching something new.",
+                            title = "Language rows",
+                            description = "A row of hits for each language you pick.",
                             isTablet = isTablet,
                         ) {
-                            listOf(30 to "30 min", 60 to "1 hour", 180 to "3 hours").forEach { (minutes, label) ->
+                            ForkLanguages.forEach { language ->
+                                val on = language.code in languages
                                 Chip(
-                                    label = label,
-                                    selected = prefs.refreshMinutes == minutes,
-                                    onClick = { ForkHome.updatePrefs { it.copy(refreshMinutes = minutes) } },
-                                )
-                            }
-                        }
-                        SettingsGroupDivider(isTablet = isTablet)
-                        SettingsChipRow(
-                            title = "Top 10 style",
-                            description = "Ribbon: a red TOP ribbon on each poster. Numbers: big outlined numbers " +
-                                "beside the posters (no titles). Badges: a small #1 on each poster.",
-                            isTablet = isTablet,
-                        ) {
-                            listOf(
-                                ForkTop10Style.Ribbon to "Ribbon",
-                                ForkTop10Style.Numbers to "Numbers",
-                                ForkTop10Style.Badges to "Badges",
-                            ).forEach { (key, label) ->
-                                Chip(
-                                    label = label,
-                                    selected = prefs.top10Style == key,
-                                    onClick = { ForkHome.updatePrefs { it.copy(top10Style = key) } },
-                                )
-                            }
-                        }
-                        SettingsGroupDivider(isTablet = isTablet)
-                        SettingsChipRow(
-                            title = "Continue Watching cards",
-                            description = "For You rows are always posters.",
-                            isTablet = isTablet,
-                        ) {
-                            listOf(
-                                ContinueWatchingSectionStyle.Poster to "Poster",
-                                ContinueWatchingSectionStyle.Card to "Card",
-                                ContinueWatchingSectionStyle.Wide to "Wide",
-                            ).forEach { (style, label) ->
-                                Chip(
-                                    label = label,
-                                    selected = cwPrefs.style == style,
-                                    onClick = { ContinueWatchingPreferencesRepository.setStyle(style) },
+                                    label = language.name,
+                                    selected = on,
+                                    onClick = {
+                                        val next = if (on) languages - language.code else languages + language.code
+                                        ForkHome.updatePrefs(rebuild = true) { it.copy(languages = next) }
+                                    },
                                 )
                             }
                         }
@@ -219,7 +145,7 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                     SettingsGroup(isTablet = isTablet) {
                         SettingsSwitchRow(
                             title = "Order by your taste",
-                            description = "Genre rows follow what you watch. Off: use the arrows to set your own order.",
+                            description = "Off: use the arrows to set your own order.",
                             checked = prefs.autoOrder,
                             isTablet = isTablet,
                             onCheckedChange = { auto ->
@@ -250,21 +176,15 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
 
             // ---------------------------------------------------------------- taste
             item {
-                SettingsSection(title = "SHOWS THAT SHAPE YOUR HOME", isTablet = isTablet) {
+                SettingsSection(title = "SHOWS THAT SHAPE YOUR PICKS", isTablet = isTablet) {
                     SettingsGroup(isTablet = isTablet) {
                         val seeds = ForkHome.recentSeeds
-                        if (seeds.isEmpty()) {
-                            HintText("Watch something and it appears here.")
-                        }
+                        if (seeds.isEmpty()) HintText("Watch something and it appears here.")
                         seeds.forEachIndexed { index, seed ->
                             if (index > 0) SettingsGroupDivider(isTablet = isTablet)
                             SettingsSwitchRow(
                                 title = seed.name,
-                                description = if (seed.id in prefs.seedsOff) {
-                                    "Not used for recommendations"
-                                } else {
-                                    "Recommendations come from this"
-                                },
+                                description = if (seed.id in prefs.seedsOff) "Not used for picks" else null,
                                 checked = seed.id !in prefs.seedsOff,
                                 isTablet = isTablet,
                                 onCheckedChange = { on ->
@@ -281,9 +201,12 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
             item {
                 SettingsSection(title = "NOT INTERESTED", isTablet = isTablet) {
                     SettingsGroup(isTablet = isTablet) {
-                        HintText("Long-press any poster and choose Not interested. It disappears from Home and stops shaping your picks.")
-                        prefs.blocked.entries.groupBy({ it.value }, { it.key }).forEach { (name, ids) ->
-                            SettingsGroupDivider(isTablet = isTablet)
+                        val blocked = prefs.blocked.entries.groupBy({ it.value }, { it.key })
+                        if (blocked.isEmpty()) {
+                            HintText("Long-press any poster and choose Not interested to hide it from Home.")
+                        }
+                        blocked.entries.forEachIndexed { index, (name, ids) ->
+                            if (index > 0) SettingsGroupDivider(isTablet = isTablet)
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -309,69 +232,39 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            item {
-                SettingsSection(title = "WHAT TO SHOW", isTablet = isTablet) {
-                    SettingsGroup(isTablet = isTablet) {
-                        SettingsChipRow(
-                            title = "Hide these genres",
-                            description = "Hidden from every Home row and service page.",
-                            isTablet = isTablet,
-                        ) {
-                            ForkGenreGroups.forEach { group ->
-                                val on = group.key in prefs.blockedGenres
-                                Chip(
-                                    label = group.label,
-                                    selected = on,
-                                    onClick = {
-                                        ForkHome.updatePrefs {
-                                            it.copy(blockedGenres = if (on) it.blockedGenres - group.key else it.blockedGenres + group.key)
-                                        }
-                                    },
-                                )
-                            }
-                        }
-                        SettingsGroupDivider(isTablet = isTablet)
-                        val languages = ForkHome.currentLanguages()
-                        SettingsChipRow(
-                            title = "Language rows",
-                            description = "A row of hits for each language, on Home and on service pages. " +
-                                "Starts with your second audio language.",
-                            isTablet = isTablet,
-                        ) {
-                            ForkLanguages.forEach { language ->
-                                val on = language.code in languages
-                                Chip(
-                                    label = language.name,
-                                    selected = on,
-                                    onClick = {
-                                        val next = if (on) languages - language.code else languages + language.code
-                                        ForkHome.updatePrefs(rebuild = true) { it.copy(languages = next) }
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
             // ---------------------------------------------------------------- services
             item {
                 SettingsSection(title = "STREAMING SERVICES", isTablet = isTablet) {
                     SettingsGroup(isTablet = isTablet) {
-                        HintText(
-                            "Pick which services show on Home and their order. Country: each service " +
-                                "shows what's on it in that country (Auto picks where it's biggest).",
-                        )
+                        SettingsChipRow(
+                            title = "Country",
+                            description = "Which country's catalog the service pages show. Auto: each service's " +
+                                "biggest country (JioHotstar and SonyLIV use India).",
+                            isTablet = isTablet,
+                        ) {
+                            Chip(
+                                label = "Auto",
+                                selected = prefs.serviceRegion == null,
+                                onClick = { ForkHome.updatePrefs { it.copy(serviceRegion = null) } },
+                            )
+                            ForkServiceCountries.forEach { (code, name) ->
+                                Chip(
+                                    label = name,
+                                    selected = prefs.serviceRegion == code,
+                                    onClick = { ForkHome.updatePrefs { it.copy(serviceRegion = code) } },
+                                )
+                            }
+                        }
                         val services = ForkHome.allServices.sortedBy { service ->
                             prefs.serviceOrder.indexOf(service.id).let { if (it < 0) 999 else it }
                         }
                         val ids = services.map { it.id }
                         services.forEachIndexed { index, service ->
                             SettingsGroupDivider(isTablet = isTablet)
-                            ServiceRow(
-                                service = service,
-                                region = prefs.serviceRegions[service.id],
+                            ReorderRow(
+                                title = service.name,
                                 checked = service.id !in prefs.hiddenServices,
+                                canMove = true,
                                 canUp = index > 0,
                                 canDown = index < services.lastIndex,
                                 onChecked = { on ->
@@ -380,40 +273,16 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                                     }
                                 },
                                 onMove = { delta -> ForkHome.updatePrefs { it.copy(serviceOrder = ids.move(service.id, delta)) } },
-                                onRegion = { region ->
-                                    ForkHome.updatePrefs {
-                                        it.copy(
-                                            serviceRegions = if (region == null) it.serviceRegions - service.id
-                                            else it.serviceRegions + (service.id to region),
+                                leading = {
+                                    if (service.logo != null) {
+                                        AsyncImage(
+                                            model = service.logo,
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
                                         )
                                     }
                                 },
-                            )
-                        }
-                    }
-                }
-            }
-
-            item {
-                SettingsSection(title = "SERVICE PAGES", isTablet = isTablet) {
-                    SettingsGroup(isTablet = isTablet) {
-                        HintText("The rows on every streaming service page, in this order. Each row has See all, and the Filters button on the page finds anything.")
-                        val order = prefs.effectiveServiceSectionOrder()
-                        order.forEachIndexed { index, key ->
-                            val section = ForkServiceSections.firstOrNull { it.key == key } ?: return@forEachIndexed
-                            SettingsGroupDivider(isTablet = isTablet)
-                            ReorderRow(
-                                title = section.label.replace("{s}", "the service"),
-                                checked = key !in prefs.servicePageHidden,
-                                canMove = true,
-                                canUp = index > 0,
-                                canDown = index < order.lastIndex,
-                                onChecked = { on ->
-                                    ForkHome.updatePrefs {
-                                        it.copy(servicePageHidden = if (on) it.servicePageHidden - key else it.servicePageHidden + key)
-                                    }
-                                },
-                                onMove = { delta -> ForkHome.updatePrefs { it.copy(servicePageOrder = order.move(key, delta)) } },
                             )
                         }
                     }
@@ -459,56 +328,6 @@ private fun ReorderRow(
 }
 
 @Composable
-private fun ServiceRow(
-    service: ForkHomeService,
-    region: String?,
-    checked: Boolean,
-    canUp: Boolean,
-    canDown: Boolean,
-    onChecked: (Boolean) -> Unit,
-    onMove: (Int) -> Unit,
-    onRegion: (String?) -> Unit,
-) {
-    var menu by remember { mutableStateOf(false) }
-    ReorderRow(
-        title = service.name,
-        checked = checked,
-        canMove = true,
-        canUp = canUp,
-        canDown = canDown,
-        onChecked = onChecked,
-        onMove = onMove,
-        leading = {
-            if (service.logo != null) {
-                AsyncImage(
-                    model = service.logo,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)),
-                )
-            }
-        },
-        subtitle = {
-            Box {
-                Text(
-                    text = "Country: " + (region?.let { code -> ForkRegions.firstOrNull { it.first == code }?.second ?: code }
-                        ?: "Auto (${service.region})"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clickable { menu = true }.padding(vertical = 2.dp),
-                )
-                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem(text = { Text("Auto (${service.region})") }, onClick = { menu = false; onRegion(null) })
-                    ForkRegions.forEach { (code, name) ->
-                        DropdownMenuItem(text = { Text(name) }, onClick = { menu = false; onRegion(code) })
-                    }
-                }
-            }
-        },
-    )
-}
-
-@Composable
 private fun HintText(text: String) {
     Text(
         text = text,
@@ -524,14 +343,4 @@ private fun <T> List<T>.move(item: T, delta: Int): List<T> {
     val to = (from + delta).coerceIn(0, lastIndex)
     if (to == from) return this
     return toMutableList().apply { add(to, removeAt(from)) }
-}
-
-private fun updatedAgo(builtAtMs: Long): String {
-    if (builtAtMs <= 0L) return "Not updated yet"
-    val minutes = (Clock.System.now().toEpochMilliseconds() - builtAtMs) / 60_000
-    return when {
-        minutes < 1 -> "Updated just now"
-        minutes < 60 -> "Updated $minutes min ago"
-        else -> "Updated ${minutes / 60} h ${minutes % 60} min ago"
-    }
 }

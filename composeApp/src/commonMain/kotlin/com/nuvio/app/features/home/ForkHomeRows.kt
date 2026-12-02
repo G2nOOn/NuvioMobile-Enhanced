@@ -141,7 +141,7 @@ private fun ForkTop10Row(
     val numberSize = posterHeight * 0.62f
     val entries = remember(row.section.items) { row.section.items.withIndex().toList() }
     val numberColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-    val top10Style = ForkHomePrefsStore.prefs.top10Style
+    val top10Style = ForkTop10Style.Ribbon // the owner's pick; the style setting was removed (2 Dec)
     val badges = top10Style == ForkTop10Style.Badges
     NuvioShelfSection(
         title = row.section.title,

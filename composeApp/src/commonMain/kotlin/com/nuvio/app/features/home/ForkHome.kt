@@ -134,7 +134,7 @@ internal object ForkHome {
     private const val SnapshotKey = "fork_tmdb_home_snapshot_v1"
     private const val ImageBase = "https://image.tmdb.org/t/p/"
     /** Bump when the way Home is built changes (2: more streaming services, new Auto country). */
-    private const val BuildVersion = 2
+    private const val BuildVersion = 3 // 3: only the owner's 12 streaming services
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -190,7 +190,7 @@ internal object ForkHome {
         if (a.refreshMinutes != b.refreshMinutes) add("refresh every ${b.refreshMinutes} min")
         if (a.serviceOrder != b.serviceOrder) add("service order changed")
         if (a.hiddenServices != b.hiddenServices) add("hidden services ${b.hiddenServices.size}")
-        if (a.serviceRegions != b.serviceRegions) add("service countries ${b.serviceRegions}")
+        if (a.serviceRegion != b.serviceRegion) add("streaming country ${b.serviceRegion ?: "Auto"}")
         if (a.servicePageOrder != b.servicePageOrder || a.servicePageHidden != b.servicePageHidden) {
             add("service page rows: hidden ${b.servicePageHidden.joinToString().ifEmpty { "none" }}")
         }
@@ -264,7 +264,7 @@ internal object ForkHome {
 
     /** How old the saved Home may get: your choice on Wi-Fi, double that on mobile data (max 6 h). */
     private fun maxAgeMs(): Long {
-        val minutes = ForkHomePrefsStore.prefs.refreshMinutes.coerceIn(15, 360).toLong()
+        val minutes = 30L // every 30 min on Wi-Fi
         val onWifi = DownloadNetworkGuard.transportState.value
         val factor = if (onWifi || !com.nuvio.app.core.ui.smooth.SmoothnessMode.mobileEssentialsOnly) 1 else 2
         return (minutes * factor).coerceAtMost(360) * 60_000
@@ -621,6 +621,33 @@ internal object ForkHome {
         visible to more
     }
 
+    private val countCache = HashMap<String, Int>()
+
+    /** How many titles a query finds (for the Filters sheet's "Show N titles" button). */
+    suspend fun countResults(query: ForkServiceQuery): Int? = coroutineScope {
+        val apiKey = TmdbSettingsRepository.effectiveApiKey().takeIf(String::isNotBlank) ?: return@coroutineScope null
+        val language = currentLanguage()
+        val types = when (query.type) {
+            "series" -> listOf("series")
+            "movie" -> listOf("movie")
+            else -> listOf("series", "movie")
+        }
+        val counts = types.mapNotNull { type ->
+            val params = query.params(type) ?: return@mapNotNull null
+            async {
+                val endpoint = if (type == "series") "discover/tv" else "discover/movie"
+                val url = buildTmdbUrl(endpoint, apiKey, mapOf("language" to language) + params)
+                countCache[url]?.let { return@async it }
+                limit.withPermit {
+                    runCatching { json.decodeFromString<TmdbPage>(httpGetText(url)).totalResults }
+                        .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+                        .getOrNull()
+                }?.also { countCache[url] = it }
+            }
+        }.awaitAll()
+        if (counts.any { it == null }) null else counts.sumOf { it ?: 0 }
+    }
+
     private suspend fun cachedPage(
         endpoint: String,
         language: String,
@@ -685,31 +712,24 @@ internal object ForkHome {
                 old.copy(displayPriorities = regions)
             }
         }
-        // Real streaming services only: no ad tiers, add-on channels, kids versions or rent/buy shops.
-        val candidates = merged.values
-            .filter { p -> p.providerName.isNotBlank() && ServiceDenyWords.none { p.providerName.contains(it, ignoreCase = true) } }
-            .filter { p -> p.providerName.trim().lowercase() !in ServiceStores }
-        // Keep the ones that are big somewhere: high up in 3+ countries, or near the top in one
-        // (like Hulu, aha or Sun NXT), plus a few always kept. Biggest first.
-        val scored = candidates.map { p ->
-            val priorities = p.displayPriorities
-            val highUp = priorities.count { it.value <= 25 }
-            val best = priorities.values.minOrNull() ?: 999
-            val keep = highUp >= 3 || best <= 4 || p.providerName.trim().lowercase() in ServiceAlwaysKeep
-            Triple(p, keep, highUp * 10 + priorities.size - best.coerceAtMost(50))
-        }
-        val kept = scored.filter { it.second }.sortedByDescending { it.third }.take(50)
-        val dropped = scored.filter { !it.second }.sortedByDescending { it.third }
-        val result = kept.map { (p, _, _) ->
+        // Only the owner's services, in their order. Matched by TMDB id first, then by name, so a
+        // rename on TMDB (like Max back to HBO Max) doesn't lose one.
+        val all = merged.values.toList()
+        val result = ForkWantedServices.mapNotNull { wanted ->
+            val match = all.firstOrNull { it.providerId in wanted.ids }
+                ?: all.firstOrNull { normaliseServiceName(it.providerName) in wanted.names }
+            if (match == null) {
+                log("services: ${wanted.name} not found on TMDB")
+                return@mapNotNull null
+            }
             ForkHomeService(
-                id = p.providerId,
-                name = p.providerName.trim(),
-                logo = p.logoPath?.let { "${ImageBase}w154$it" },
-                region = autoRegion(p.displayPriorities),
+                id = match.providerId,
+                name = wanted.name,
+                logo = match.logoPath?.let { "${ImageBase}w154$it" },
+                region = autoRegion(match.displayPriorities),
             )
-        }
-        log("services: kept ${result.size} of ${candidates.size}: ${result.joinToString { "${it.name} (${it.region})" }}")
-        if (dropped.isNotEmpty()) log("services: left out (small everywhere): ${dropped.take(20).joinToString { it.first.providerName }}…")
+        }.distinctBy { it.id }
+        log("services: ${result.size} of ${ForkWantedServices.size}: ${result.joinToString { "${it.name} (#${it.id}, ${it.region})" }}")
         return result
     }
 
@@ -781,7 +801,7 @@ internal object ForkHome {
                     val services = row.services
                         .filter { it.id !in prefs.hiddenServices }
                         .sortedBy { service -> prefs.serviceOrder.indexOf(service.id).let { if (it < 0) 999 else it } }
-                        .map { service -> prefs.serviceRegions[service.id]?.let { service.copy(region = it) } ?: service }
+                        .map { service -> prefs.serviceRegion?.let { service.copy(region = it) } ?: service }
                     return@mapNotNull if (services.isEmpty()) null else row.copy(services = services)
                 }
                 val titles = row.titles.filter { it.visible(blockedIds, blockedGenres) }
@@ -899,8 +919,8 @@ internal data class ForkServiceQuery(
     /** Genres picked in the Filters sheet (ForkFilterGenre keys): any of them. */
     val genres: List<String> = emptyList(),
     val language: String? = null,
-    val minRating: Int? = null,
-    val maxRating: Int? = null,
+    val minRating: Double? = null,
+    val maxRating: Double? = null,
     /** Fewest ratings a title needs. null = Auto (depends on the sort). */
     val minVotes: Int? = null,
     val yearFrom: Int? = null,
@@ -915,11 +935,15 @@ internal data class ForkServiceQuery(
 
     /** How many filters are set, for the Filters button. */
     val activeFilters: Int
-        get() = listOf(
-            type != "all", genres.isNotEmpty() || genre != null, language != null,
-            minRating != null || maxRating != null, minVotes != null,
-            yearFrom != null || yearTo != null, includeUpcoming, providers != null,
-        ).count { it }
+        get() = genres.size + (if (genre != null) 1 else 0) +
+            (if (yearFrom != null || yearTo != null) 1 else 0) +
+            (if (includeUpcoming) 1 else 0) +
+            (if (hasRating) 1 else 0) +
+            (if (minVotes != null) 1 else 0) +
+            (if (language != null) 1 else 0) +
+            (providers?.size ?: 0)
+
+    val hasRating: Boolean get() = (minRating ?: 0.0) > 0.0 || (maxRating ?: 10.0) < 10.0
 
     /** TMDB discover parameters for "series" or "movie", or null when this query can't apply. */
     fun params(type: String): Map<String, String>? {
@@ -943,13 +967,23 @@ internal data class ForkServiceQuery(
                 p["vote_count.lte"] = "600"
                 autoVotes = 40
             }
+            // The six sorts of Vyse's Discover, with its minimum vote counts.
             sort == "newest" -> {
                 p["sort_by"] = "$dateField.desc"
                 autoVotes = 5
             }
             sort == "top" -> {
                 p["sort_by"] = "vote_average.desc"
-                autoVotes = if (isTv) 200 else 500
+                autoVotes = 300
+            }
+            sort == "votes" -> p["sort_by"] = "vote_count.desc"
+            sort == "az" -> {
+                p["sort_by"] = if (isTv) "name.asc" else "title.asc"
+                autoVotes = 50
+            }
+            sort == "oldest" -> {
+                p["sort_by"] = "$dateField.asc"
+                autoVotes = 50
             }
             else -> p["sort_by"] = "popularity.desc"
         }
@@ -966,7 +1000,7 @@ internal data class ForkServiceQuery(
             p["with_genres"] = ids.joinToString("|")
         }
         language?.let { p["with_original_language"] = it }
-        minRating?.let {
+        minRating?.takeIf { it > 0 }?.let {
             p["vote_average.gte"] = it.toString()
             autoVotes = maxOf(autoVotes, 50)
         }
@@ -1051,19 +1085,6 @@ private val GenreNames = mapOf(
     10766 to "Soap", 10767 to "Talk", 10768 to "War",
 )
 
-/** Variants that would show a service twice, and shops that only rent or sell. */
-private val ServiceDenyWords = listOf("with ads", "channel", "kids", "amazon video", "free with")
-private val ServiceStores = setOf(
-    "apple tv", "apple tv store", "google play movies", "youtube", "microsoft store", "vudu",
-    "fandango at home", "rakuten tv", "sky store", "amazon video", "spectrum on demand",
-    "redbox", "directv", "verizon", "freevee", "timvision", "chili",
-)
-private val ServiceAlwaysKeep = setOf(
-    "aha", "sun nxt", "hoichoi", "zee5", "sonyliv", "sony liv", "jiohotstar", "jiocinema", "hotstar",
-    "apple tv+", "apple tv plus", "max", "hbo max", "hulu", "paramount+", "paramount plus", "peacock",
-    "peacock premium", "crunchyroll", "mubi", "stan", "binge", "britbox", "shudder", "sbs on demand",
-    "abc iview", "9now", "7plus", "10 play", "youtube premium", "tubi tv", "pluto tv",
-)
 private val RegionPreference = listOf("US", "GB", "AU", "IN", "CA")
 
 // -------------------------------------------------------------------- TMDB json
@@ -1072,6 +1093,7 @@ private val RegionPreference = listOf("US", "GB", "AU", "IN", "CA")
 private data class TmdbPage(
     val results: List<TmdbItem> = emptyList(),
     @SerialName("total_pages") val totalPages: Int = 1,
+    @SerialName("total_results") val totalResults: Int = 0,
 )
 
 @Serializable

@@ -28,7 +28,9 @@ internal data class ForkHomePrefs(
     val refreshMinutes: Int = 30,
     val serviceOrder: List<Int> = emptyList(),
     val hiddenServices: Set<Int> = emptySet(),
-    val serviceRegions: Map<Int, String> = emptyMap(),
+    val serviceRegions: Map<Int, String> = emptyMap(), // no longer used (one country for all now)
+    /** Country for every streaming service. null = Auto (each service's biggest country). */
+    val serviceRegion: String? = null,
     val servicePageOrder: List<String> = emptyList(),
     val servicePageHidden: Set<String> = emptySet(),
     val posterDefaultsApplied: Boolean = false,
@@ -111,8 +113,9 @@ internal val ForkGenreGroups = listOf(
     ForkGenreGroup("music", "Music", setOf(10402)),
 )
 
-internal fun ForkHomePrefs.blockedGenreIds(): Set<Int> =
-    ForkGenreGroups.filter { it.key in blockedGenres }.flatMap { it.ids }.toSet()
+/** "Hide these genres" was removed from settings (2 Dec); nothing is hidden by genre any more. */
+@Suppress("UnusedReceiverParameter")
+internal fun ForkHomePrefs.blockedGenreIds(): Set<Int> = emptySet()
 
 // -------------------------------------------------------------------- languages
 
@@ -153,10 +156,9 @@ internal val ForkServiceSections: List<ForkServiceSection> get() = listOf(
     ForkServiceSection("languages", "Your languages on {s}"),
 ) + ForkServiceGenres.map { ForkServiceSection("g_${it.key}", it.label) }
 
-internal fun ForkHomePrefs.effectiveServiceSectionOrder(): List<String> {
-    val all = ForkServiceSections.map { it.key }
-    return (servicePageOrder.filter { it in all } + all.filter { it !in servicePageOrder }).distinct()
-}
+/** Service page rows are no longer customisable (2 Dec): always the default order, all shown. */
+@Suppress("UnusedReceiverParameter")
+internal fun ForkHomePrefs.effectiveServiceSectionOrder(): List<String> = ForkServiceSections.map { it.key }
 
 /** Genres for service pages and their filters. TMDB uses different ids for movies and series. */
 internal data class ForkServiceGenre(
@@ -252,4 +254,36 @@ internal object ForkTop10Style {
     const val Numbers = "numbers" // big outlined numbers beside the posters, no titles under them
     const val Badges = "badges" // a small rank badge on each poster, titles under them
 }
+
+// -------------------------------------------------------------------- streaming services
+
+/** One of the owner's streaming services: TMDB provider ids, and names it may go by (normalised). */
+internal data class ForkWantedService(val name: String, val ids: Set<Int>, val names: Set<String>)
+
+/** The only services shown, in this order (the owner's list, 2 Dec). */
+internal val ForkWantedServices = listOf(
+    ForkWantedService("Netflix", setOf(8), setOf("netflix")),
+    ForkWantedService("Prime Video", setOf(9, 119), setOf("amazonprimevideo", "primevideo")),
+    ForkWantedService("HBO Max", setOf(1899, 384), setOf("hbomax", "max")),
+    ForkWantedService("Disney+", setOf(337), setOf("disneyplus")),
+    ForkWantedService("JioHotstar", emptySet(), setOf("jiohotstar")),
+    ForkWantedService("Paramount+", setOf(531), setOf("paramountplus")),
+    ForkWantedService("Hulu", setOf(15), setOf("hulu")),
+    ForkWantedService("Peacock", setOf(386), setOf("peacock", "peacockpremium")),
+    ForkWantedService("Hotstar", setOf(122), setOf("hotstar", "disneyplushotstar")),
+    ForkWantedService("SonyLIV", setOf(237), setOf("sonyliv")),
+    ForkWantedService("Apple TV+", setOf(350), setOf("appletvplus")),
+    ForkWantedService("Crunchyroll", setOf(283), setOf("crunchyroll")),
+)
+
+/** "Disney Plus", "Disney+" and "disney plus" all become "disneyplus". */
+internal fun normaliseServiceName(name: String): String =
+    name.lowercase().replace("+", "plus").filter { it.isLetterOrDigit() }
+
+/** Countries to choose from for the streaming services (Auto = each service's biggest). */
+internal val ForkServiceCountries = listOf(
+    "AU" to "Australia", "US" to "United States", "GB" to "United Kingdom", "IN" to "India",
+    "CA" to "Canada", "NZ" to "New Zealand", "IE" to "Ireland", "SG" to "Singapore",
+    "MY" to "Malaysia", "AE" to "UAE", "DE" to "Germany", "FR" to "France",
+)
 

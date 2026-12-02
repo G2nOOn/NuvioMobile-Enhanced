@@ -1,61 +1,165 @@
 package com.nuvio.app.features.home
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.Switch
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.nuvio.app.core.ui.NuvioModalBottomSheet
-import com.nuvio.app.core.ui.NuvioPrimaryButton
-import com.nuvio.app.core.ui.dismissNuvioBottomSheet
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 
+/*
+ * Fork: the Filters sheet, a 1:1 port of VyseTV's Discover filter sheet
+ * (lib/screens/discover/discover_page.dart: _openFilterSheet, _FilterPanel, _Chip, _Segmented,
+ * _Toggle, _MenuButton, _ProviderPicker, _FiltersButton, _SortBar), by Ayman Marwan, GPL-3.0.
+ * Same colours, sizes, spacing and animations. Nuvio's own font is used instead of Inter.
+ */
+
+/** VyseColors (lib/core/theme.dart). */
+internal object VyseColors {
+    val bg = Color(0xFF07080F)
+    val surface = Color(0xFF0E1020)
+    val surfaceHi = Color(0xFF171A2E)
+    val stroke = Color(0x14FFFFFF)
+    val strokeHi = Color(0x33FFFFFF)
+    val text = Color(0xFFF4F5FB)
+    val textDim = Color(0xFFA3A8C3)
+    val textFaint = Color(0xFF61668A)
+    val accent = Color(0xFFFFA53A)
+    val accentHot = Color(0xFFFF6A00)
+    val star = Color(0xFFFFC23A)
+}
+
+private val EaseOutBack = CubicBezierEasing(0.34f, 1.56f, 0.64f, 1f)
+private val EaseOutCubic = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)
+
+/** Vyse's language list, plus the Indian languages the owner watches. */
+private val VyseLanguages: List<Pair<String?, String>> = listOf(
+    null to "Any language", "en" to "English", "ja" to "Japanese", "ko" to "Korean",
+    "es" to "Spanish", "fr" to "French", "hi" to "Hindi", "ta" to "Tamil", "te" to "Telugu",
+    "ml" to "Malayalam", "zh" to "Chinese", "it" to "Italian", "de" to "German",
+    "pt" to "Portuguese", "tr" to "Turkish", "th" to "Thai", "sv" to "Swedish", "da" to "Danish",
+)
+
+/** Vyse's six sorts. */
+internal val VyseSorts = listOf(
+    "popular" to "Popular", "top" to "Top rated", "newest" to "Newest",
+    "votes" to "Most voted", "az" to "A–Z", "oldest" to "Oldest",
+)
+
+private fun ForkServiceQuery.genreAvailable(genre: ForkFilterGenre): Boolean = when (type) {
+    "movie" -> genre.movie != null
+    "series" -> genre.series != null
+    else -> true
+}
+
+/** Vyse's `cleared()`: keeps the type, sort and which service/originals this is. */
+private fun ForkServiceQuery.cleared(): ForkServiceQuery = copy(
+    genre = null, genres = emptyList(), language = null, minRating = null, maxRating = null,
+    minVotes = null, yearFrom = null, yearTo = null, includeUpcoming = false, providers = null,
+)
+
+private fun fmtThousands(n: Int): String {
+    val s = n.toString()
+    return buildString {
+        s.forEachIndexed { i, c ->
+            if (i > 0 && (s.length - i) % 3 == 0) append(',')
+            append(c)
+        }
+    }
+}
+
+private fun fmtRating(v: Double, oneDecimal: Boolean): String {
+    val rounded = (v * 10).roundToInt() / 10.0
+    return if (!oneDecimal && rounded % 1.0 == 0.0) rounded.toInt().toString() else rounded.toString()
+}
+
+private fun ratingLabel(min: Double, max: Double): String =
+    if (max >= 10) "★ ${fmtRating(min, false)}+" else "★ ${fmtRating(min, true)} – ${fmtRating(max, true)}"
+
 /**
- * Fork: the Filters sheet for streaming service pages and their "See all" grids.
- * Type, sort, genres, release year, rating, number of ratings, language and streaming services.
+ * The sheet. [onApply] gets the chosen filters when "Show N titles" is pressed (and, when
+ * [applyOnDismiss], also when it's swiped away, as Vyse applies changes as you make them).
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -63,209 +167,631 @@ internal fun ForkFilterSheet(
     initial: ForkServiceQuery,
     onApply: (ForkServiceQuery) -> Unit,
     onDismiss: () -> Unit,
+    applyOnDismiss: Boolean = false,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     var draft by remember(initial) { mutableStateOf(initial.forSheet()) }
-    val reset = remember(initial) { ForkServiceQuery(providerId = initial.providerId, region = initial.region) }
-    val currentYear = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).year }
-    val accent = MaterialTheme.colorScheme.primary
+    var count by remember { mutableStateOf<Int?>(null) }
+    var counting by remember { mutableStateOf(true) }
     val services = remember { ForkHome.allServices }
 
-    fun close(then: () -> Unit) {
-        scope.launch { dismissNuvioBottomSheet(sheetState) { then() } }
+    // "Show N titles": recount a moment after the filters stop changing.
+    LaunchedEffect(draft) {
+        counting = true
+        delay(350)
+        count = ForkHome.countResults(draft)
+        counting = false
     }
 
-    NuvioModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, fullHeight = true) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 720.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(22.dp),
-        ) {
-            // Header
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "Filters",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.weight(1f),
+    fun finish(apply: Boolean) {
+        val result = draft
+        scope.launch {
+            sheetState.hide()
+            if (apply) {
+                ForkHome.log("filters applied: ${result.describe()}")
+                onApply(result)
+            } else {
+                onDismiss()
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = {
+            if (applyOnDismiss && draft != initial.forSheet()) {
+                ForkHome.log("filters applied (sheet closed): ${draft.describe()}")
+                onApply(draft)
+            } else {
+                onDismiss()
+            }
+        },
+        sheetState = sheetState,
+        containerColor = VyseColors.surface,
+        contentColor = VyseColors.text,
+        scrimColor = Color.Black.copy(alpha = 0.6f),
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        dragHandle = null,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.86f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 18.dp, top = 10.dp, end = 18.dp, bottom = 18.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .size(width = 38.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(VyseColors.strokeHi),
                 )
-                Text(
-                    "Reset",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = accent,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { draft = reset }.padding(6.dp),
-                )
+                Spacer(Modifier.height(14.dp))
+                FilterPanel(query = draft, services = services, onChanged = { draft = it })
             }
-
-            Section("Type") {
-                Segmented(
-                    options = listOf("all" to "All", "movie" to "Movies", "series" to "TV Shows"),
-                    selected = draft.type,
-                    onSelect = { draft = draft.copy(type = it, originals = if (it == "movie") false else draft.originals) },
-                )
-            }
-
-            Section("Sort by") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val sortKey = if (draft.gems) "gems" else draft.sort
-                    listOf("popular" to "Popular", "newest" to "Newest", "top" to "Top rated", "gems" to "Hidden gems")
-                        .forEach { (key, label) ->
-                            Pill(label, selected = sortKey == key) {
-                                draft = if (key == "gems") draft.copy(gems = true) else draft.copy(sort = key, gems = false)
-                            }
-                        }
-                }
-            }
-
-            Section("Genres") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ForkFilterGenres.forEach { genre ->
-                        val on = genre.key in draft.genres
-                        Pill(genre.label, selected = on) {
-                            draft = draft.copy(genres = if (on) draft.genres - genre.key else draft.genres + genre.key)
-                        }
-                    }
-                }
-            }
-
-            Section("Release year") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val decade = currentYear / 10 * 10
-                    listOf(
-                        Triple("This year", currentYear, currentYear),
-                        Triple("${decade}s", decade, decade + 9),
-                        Triple("${decade - 10}s", decade - 10, decade - 1),
-                        Triple("${decade - 20}s", decade - 20, decade - 11),
-                        Triple("${decade - 30}s", decade - 30, decade - 21),
-                        Triple("Older", null, decade - 31),
-                    ).forEach { (label, from, to) ->
-                        val on = draft.yearFrom == from && draft.yearTo == to
-                        Pill(label, selected = on) {
-                            draft = if (on) draft.copy(yearFrom = null, yearTo = null) else draft.copy(yearFrom = from, yearTo = to)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val years = (currentYear + 1 downTo 1920).toList()
-                    YearBox("From", draft.yearFrom, years, Modifier.weight(1f)) { draft = draft.copy(yearFrom = it) }
-                    Text("to", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 10.dp))
-                    YearBox("To", draft.yearTo, years, Modifier.weight(1f)) { draft = draft.copy(yearTo = it) }
-                }
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Include upcoming releases",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(checked = draft.includeUpcoming, onCheckedChange = { draft = draft.copy(includeUpcoming = it) })
-                }
-            }
-
-            Section("Rating") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(null to "Any score", 6 to "6+", 7 to "7+", 8 to "8+", 9 to "9+").forEach { (min, label) ->
-                        val on = draft.minRating == min && (min != null || draft.maxRating == null)
-                        Pill(label, selected = on, star = true) { draft = draft.copy(minRating = min, maxRating = null) }
-                    }
-                }
-                val low = (draft.minRating ?: 0).toFloat()
-                val high = (draft.maxRating ?: 10).toFloat()
-                RangeSlider(
-                    value = low..high,
-                    onValueChange = { range ->
-                        val a = range.start.roundToInt()
-                        val b = range.endInclusive.roundToInt()
-                        draft = draft.copy(minRating = a.takeIf { it > 0 }, maxRating = b.takeIf { it < 10 })
-                    },
-                    valueRange = 0f..10f,
-                    steps = 9,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-                Text(
-                    when {
-                        draft.minRating == null && draft.maxRating == null -> "Any score"
-                        draft.maxRating == null -> "${draft.minRating} and up"
-                        else -> "${draft.minRating ?: 0} to ${draft.maxRating}"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Section("Number of ratings") {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(null to "Auto", 100 to "100+", 1000 to "1K+", 10000 to "10K+").forEach { (votes, label) ->
-                        Pill(label, selected = draft.minVotes == votes) { draft = draft.copy(minVotes = votes) }
-                    }
-                }
-            }
-
-            Section("Original language") {
-                val options = listOf<Pair<String?, String>>(null to "Any language", "en" to "English") +
-                    ForkLanguages.map { it.code to it.name }
-                DropBox(
-                    text = options.firstOrNull { it.first == draft.language }?.second ?: "Any language",
-                    options = options.map { it.second },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { index -> draft = draft.copy(language = options[index].first) }
-            }
-
-            if (ForkServiceNetworks.containsKey(draft.providerId) && draft.type != "movie") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Only its originals",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Switch(checked = draft.originals, onCheckedChange = { draft = draft.copy(originals = it) })
-                }
-            }
-
-            if (services.isNotEmpty() && !draft.originals) {
-                Section("Streaming on") {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        val chosen = draft.streamingOn
-                        services.forEach { service ->
-                            val on = service.id in chosen
-                            Pill(service.name, selected = on) {
-                                val next = if (on) chosen - service.id else chosen + service.id
-                                draft = draft.copy(providers = if (next == listOf(draft.providerId)) null else next)
-                            }
-                        }
-                    }
-                    if (draft.streamingOn.isEmpty()) {
+            // The white "Show N titles" button.
+            Box(modifier = Modifier.navigationBarsPadding().padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 14.dp)) {
+                val source = remember { MutableInteractionSource() }
+                val pressed by source.collectIsPressedAsState()
+                val scale by animateFloatAsState(if (pressed) 0.97f else 1f, tween(120))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .scale(scale)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White)
+                        .clickable(interactionSource = source, indication = null) { finish(apply = true) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (counting) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = Color.Black)
+                    } else {
                         Text(
-                            "None picked: shows titles from anywhere.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 6.dp),
+                            text = count?.let { "Show ${fmtThousands(it)} titles" } ?: "Show titles",
+                            style = TextStyle(color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 14.sp),
                         )
                     }
                 }
             }
-
-            NuvioPrimaryButton(
-                text = "Show results",
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                onClick = {
-                    val result = draft
-                    ForkHome.log("filters applied: ${result.describe()}")
-                    close { onApply(result) }
-                },
-            )
         }
     }
 }
+
+/** Vyse's `_FilterPanel`. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FilterPanel(query: ForkServiceQuery, services: List<ForkHomeService>, onChanged: (ForkServiceQuery) -> Unit) {
+    val q = query
+    val thisYear = remember { Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).year }
+    val decades = remember(thisYear) {
+        listOf(
+            Triple("This year", thisYear, thisYear),
+            Triple("2020s", 2020, 2029),
+            Triple("2010s", 2010, 2019),
+            Triple("2000s", 2000, 2009),
+            Triple("1990s", 1990, 1999),
+            Triple<String, Int?, Int?>("Older", null, 1989),
+        )
+    }
+    val yearOptions = remember(thisYear) { listOf<Pair<Int?, String>>(null to "Any") + (thisYear + 2 downTo 1920).map { it to "$it" } }
+
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Tune, contentDescription = null, tint = VyseColors.text, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Filters", style = TextStyle(fontSize = 14.sp, fontWeight = FontWeight.Bold, color = VyseColors.text))
+            Spacer(Modifier.weight(1f))
+            val active = q.activeFilters > 0
+            val resetAlpha by animateFloatAsState(if (active) 1f else 0f, tween(200))
+            Text(
+                "Reset",
+                style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = VyseColors.accent),
+                modifier = Modifier
+                    .alpha(resetAlpha)
+                    .then(if (active) Modifier.clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onChanged(q.cleared()) } else Modifier),
+            )
+        }
+
+        FilterLabel("Type")
+        Segmented(
+            options = listOf("All", "Movies", "TV Shows"),
+            index = when (q.type) { "movie" -> 1; "series" -> 2; else -> 0 },
+            onChanged = { i ->
+                val next = q.copy(type = listOf("all", "movie", "series")[i])
+                // Drop genres the new catalogue can't filter by.
+                onChanged(next.copy(genres = next.genres.filter { key -> ForkFilterGenres.firstOrNull { it.key == key }?.let { next.genreAvailable(it) } == true }))
+            },
+        )
+
+        FilterLabel("Genres")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            ForkFilterGenres.filter { q.genreAvailable(it) }.forEach { g ->
+                val on = g.key in q.genres
+                VyseChip(label = g.label, selected = on) {
+                    onChanged(q.copy(genres = if (on) q.genres - g.key else q.genres + g.key))
+                }
+            }
+        }
+
+        FilterLabel("Release year")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            decades.forEach { (label, from, to) ->
+                val on = q.yearFrom == from && q.yearTo == to
+                VyseChip(label = label, selected = on) {
+                    onChanged(if (on) q.copy(yearFrom = null, yearTo = null) else q.copy(yearFrom = from, yearTo = to))
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            MenuButton(
+                label = q.yearFrom?.toString() ?: "From",
+                active = q.yearFrom != null,
+                options = yearOptions,
+                modifier = Modifier.weight(1f),
+                onSelected = { y ->
+                    onChanged(q.copy(yearFrom = y, yearTo = if (y != null && q.yearTo != null && q.yearTo < y) y else q.yearTo))
+                },
+            )
+            Text("to", style = TextStyle(fontSize = 12.sp, color = VyseColors.textFaint), modifier = Modifier.padding(horizontal = 8.dp))
+            MenuButton(
+                label = q.yearTo?.toString() ?: "To",
+                active = q.yearTo != null,
+                options = yearOptions,
+                modifier = Modifier.weight(1f),
+                onSelected = { y ->
+                    onChanged(q.copy(yearTo = y, yearFrom = if (y != null && q.yearFrom != null && q.yearFrom > y) y else q.yearFrom))
+                },
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Include upcoming releases",
+                style = TextStyle(fontSize = 12.5.sp, color = VyseColors.textDim),
+                modifier = Modifier.weight(1f),
+            )
+            VyseToggle(value = q.includeUpcoming) { onChanged(q.copy(includeUpcoming = it)) }
+        }
+
+        FilterLabel("Rating")
+        val min = q.minRating ?: 0.0
+        val max = q.maxRating ?: 10.0
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            VyseChip(label = "Any score", selected = !q.hasRating, star = true) {
+                onChanged(q.copy(minRating = null, maxRating = null))
+            }
+            listOf(6, 7, 8, 9).forEach { r ->
+                VyseChip(label = "$r+", selected = min == r.toDouble() && max >= 10.0, star = true) {
+                    onChanged(q.copy(minRating = r.toDouble(), maxRating = null))
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        VyseRangeSlider(
+            min = min,
+            max = max,
+            onChange = { a, b -> onChanged(q.copy(minRating = a.takeIf { it > 0 }, maxRating = b.takeIf { it < 10 })) },
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+        )
+        Text(
+            if (q.hasRating) ratingLabel(min, max) else "Any score",
+            style = TextStyle(fontSize = 11.5.sp, color = VyseColors.textFaint),
+        )
+
+        FilterLabel("Number of ratings")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf<Pair<String, Int?>>("Auto" to null, "100+" to 100, "1K+" to 1000, "10K+" to 10000).forEach { (label, v) ->
+                VyseChip(label = label, selected = q.minVotes == v) { onChanged(q.copy(minVotes = v)) }
+            }
+        }
+
+        FilterLabel("Original language")
+        MenuButton(
+            label = VyseLanguages.firstOrNull { it.first == q.language }?.second ?: (q.language?.uppercase() ?: "Any language"),
+            active = q.language != null,
+            options = VyseLanguages,
+            modifier = Modifier.fillMaxWidth(),
+            onSelected = { code -> onChanged(q.copy(language = code)) },
+        )
+
+        if (!q.originals && services.isNotEmpty()) {
+            FilterLabel("Streaming on")
+            val chosen = q.streamingOn
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                services.forEach { p ->
+                    ProviderTile(service = p, on = p.id in chosen, anySelected = chosen.isNotEmpty()) {
+                        val next = if (p.id in chosen) chosen - p.id else chosen + p.id
+                        onChanged(q.copy(providers = if (next == listOf(q.providerId)) null else next))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Vyse's `_Label`. */
+@Composable
+private fun FilterLabel(text: String) {
+    Text(
+        text,
+        style = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = VyseColors.textDim),
+        modifier = Modifier.padding(top = 22.dp, bottom = 10.dp),
+    )
+}
+
+/** Vyse's `_Chip`. */
+@Composable
+private fun VyseChip(label: String, selected: Boolean, star: Boolean = false, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.93f else 1f, tween(120))
+    val background by animateColorAsState(if (selected) Color.White else Color.White.copy(alpha = 0.05f), tween(200, easing = EaseOutCubic))
+    val border by animateColorAsState(if (selected) Color.White else Color.White.copy(alpha = 0.06f), tween(200, easing = EaseOutCubic))
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        modifier = Modifier
+            .scale(scale)
+            .clip(shape)
+            .background(background)
+            .border(1.dp, border, shape)
+            .clickable(interactionSource = source, indication = null, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (star) {
+            Icon(
+                Icons.Rounded.Star,
+                contentDescription = null,
+                tint = if (selected) VyseColors.accentHot else VyseColors.star,
+                modifier = Modifier.size(13.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+        }
+        Text(
+            label,
+            style = TextStyle(
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (selected) Color.Black else VyseColors.textDim,
+            ),
+        )
+    }
+}
+
+/** Vyse's `_Segmented`: a sliding pill under the picked option. */
+@Composable
+private fun Segmented(options: List<String>, index: Int, onChanged: (Int) -> Unit) {
+    val shape = RoundedCornerShape(10.dp)
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.05f))
+            .border(1.dp, Color.White.copy(alpha = 0.05f), shape)
+            .padding(3.dp),
+    ) {
+        val w = maxWidth / options.size
+        val x by animateDpAsState(w * index, tween(320, easing = EaseOutBack))
+        Box(
+            modifier = Modifier
+                .offset(x = x)
+                .width(w)
+                .fillMaxHeight()
+                .shadow(4.dp, RoundedCornerShape(7.dp), ambientColor = Color.Black.copy(alpha = 0.25f), spotColor = Color.Black.copy(alpha = 0.25f))
+                .clip(RoundedCornerShape(7.dp))
+                .background(Color(0xFF2A2C3C)), // white 14% over the sheet, opaque so the shadow doesn't show through
+        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            options.forEachIndexed { i, label ->
+                val color by animateColorAsState(if (i == index) VyseColors.text else VyseColors.textFaint, tween(200))
+                Box(
+                    modifier = Modifier
+                        .width(w)
+                        .fillMaxHeight()
+                        .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onChanged(i) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(label, style = TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = color))
+                }
+            }
+        }
+    }
+}
+
+/** Vyse's `_Toggle`. */
+@Composable
+private fun VyseToggle(value: Boolean, onChanged: (Boolean) -> Unit) {
+    val background by animateColorAsState(if (value) VyseColors.accent else Color.White.copy(alpha = 0.13f), tween(220, easing = EaseOutCubic))
+    val knobX by animateDpAsState(if (value) 15.dp else 0.dp, tween(260, easing = EaseOutBack))
+    Box(
+        modifier = Modifier
+            .size(width = 36.dp, height = 21.dp)
+            .clip(RoundedCornerShape(11.dp))
+            .background(background)
+            .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onChanged(!value) }
+            .padding(2.5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .offset(x = knobX)
+                .size(16.dp)
+                .shadow(2.dp, CircleShape)
+                .clip(CircleShape)
+                .background(Color.White),
+        )
+    }
+}
+
+/** Vyse's `_MenuButton`: chip-styled dropdown with a dark menu under it. */
+@Composable
+private fun <T> MenuButton(
+    label: String,
+    active: Boolean,
+    options: List<Pair<T, String>>,
+    modifier: Modifier = Modifier,
+    onSelected: (T) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    var widthPx by remember { mutableStateOf(0) }
+    val density = LocalDensity.current
+    val shape = RoundedCornerShape(8.dp)
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .onGloballyPositioned { widthPx = it.size.width }
+                .clip(shape)
+                .background(Color.White.copy(alpha = 0.05f))
+                .border(1.dp, if (active) VyseColors.accent.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.06f), shape)
+                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { open = true }
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(fontSize = 12.5.sp, color = if (active) VyseColors.text else VyseColors.textDim),
+                modifier = Modifier.weight(1f),
+            )
+            Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = VyseColors.textFaint, modifier = Modifier.size(16.dp))
+        }
+        val menuWidth: Dp = with(density) { widthPx.toDp() }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            modifier = Modifier.width(menuWidth).heightIn(max = 320.dp),
+            offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
+            shape = RoundedCornerShape(10.dp),
+            containerColor = VyseColors.surfaceHi,
+            border = BorderStroke(1.dp, VyseColors.stroke),
+        ) {
+            options.forEach { (value, text) ->
+                val selected = text == label
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text,
+                            style = TextStyle(
+                                fontSize = 13.sp,
+                                color = if (selected) VyseColors.accent else VyseColors.text,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            ),
+                        )
+                    },
+                    onClick = {
+                        open = false
+                        onSelected(value)
+                    },
+                    modifier = Modifier.height(34.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Vyse's rating `RangeSlider`: 3 dp track, 0–10 in halves, white 7 dp-radius thumbs. */
+@Composable
+private fun VyseRangeSlider(min: Double, max: Double, onChange: (Double, Double) -> Unit, modifier: Modifier = Modifier) {
+    val latestMin by rememberUpdatedState(min)
+    val latestMax by rememberUpdatedState(max)
+    val latestChange by rememberUpdatedState(onChange)
+    val density = LocalDensity.current
+    val thumbRadius = with(density) { 7.dp.toPx() }
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .pointerInput(Unit) {
+                fun valueAt(x: Float): Double {
+                    val usable = size.width - thumbRadius * 2
+                    val raw = ((x - thumbRadius) / usable).coerceIn(0f, 1f) * 10.0
+                    return (raw * 2).roundToInt() / 2.0 // 20 steps
+                }
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val start = valueAt(down.position.x)
+                    // Move whichever thumb is closer (the upper one when they touch and you go right).
+                    var movingMin = abs(start - latestMin) < abs(start - latestMax) ||
+                        (latestMin == latestMax && start < latestMin)
+                    fun update(v: Double) {
+                        if (movingMin) latestChange(minOf(v, latestMax), latestMax) else latestChange(latestMin, maxOf(v, latestMin))
+                    }
+                    update(start)
+                    drag(down.id) { change ->
+                        change.consume()
+                        update(valueAt(change.position.x))
+                    }
+                }
+            },
+    ) {
+        val track = 3.dp.toPx()
+        val usable = size.width - thumbRadius * 2
+        val cy = size.height / 2
+        fun xOf(v: Double) = thumbRadius + (v / 10.0).toFloat() * usable
+        drawRoundRect(
+            color = Color.White.copy(alpha = 0.1f),
+            topLeft = Offset(thumbRadius, cy - track / 2),
+            size = Size(usable, track),
+            cornerRadius = CornerRadius(track / 2),
+        )
+        drawRoundRect(
+            color = VyseColors.accent,
+            topLeft = Offset(xOf(min), cy - track / 2),
+            size = Size(xOf(max) - xOf(min), track),
+            cornerRadius = CornerRadius(track / 2),
+        )
+        // Tick marks for the 20 steps, like Flutter's divisions.
+        for (i in 0..20) {
+            val v = i / 2.0
+            val inRange = v in min..max
+            drawCircle(
+                color = if (inRange) Color.Black.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.18f),
+                radius = 1.dp.toPx(),
+                center = Offset(xOf(v), cy),
+            )
+        }
+        listOf(min, max).forEach { v ->
+            drawCircle(Color.Black.copy(alpha = 0.25f), radius = thumbRadius + 1.dp.toPx(), center = Offset(xOf(v), cy + 1.dp.toPx()))
+            drawCircle(Color.White, radius = thumbRadius, center = Offset(xOf(v), cy))
+        }
+    }
+}
+
+/** Vyse's `_ProviderPicker` tile: 40 dp logo, white ring and orange tick when picked. */
+@Composable
+private fun ProviderTile(service: ForkHomeService, on: Boolean, anySelected: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.9f else 1f, tween(160))
+    val alpha by animateFloatAsState(if (on || !anySelected) 1f else 0.45f, tween(180))
+    val tick by animateFloatAsState(if (on) 1f else 0f, tween(220, easing = EaseOutBack))
+    val shape = RoundedCornerShape(10.dp)
+    Box(modifier = Modifier.scale(scale)) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(shape)
+                .border(if (on) 2.dp else 1.dp, if (on) Color.White else Color.White.copy(alpha = 0.06f), shape)
+                .clickable(interactionSource = source, indication = null, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (service.logo != null) {
+                AsyncImage(
+                    model = service.logo,
+                    contentDescription = service.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().alpha(alpha),
+                )
+            } else {
+                Text(service.name.take(1), style = TextStyle(fontWeight = FontWeight.ExtraBold, color = VyseColors.text), modifier = Modifier.alpha(alpha))
+            }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = 4.dp, y = (-4).dp)
+                .size(16.dp)
+                .scale(tick)
+                .clip(CircleShape)
+                .background(VyseColors.accent)
+                .border(2.dp, VyseColors.bg, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.Black, modifier = Modifier.size(9.dp))
+        }
+    }
+}
+
+/** Vyse's `_FiltersButton`: pill with the tune icon and an orange count badge. */
+@Composable
+internal fun FiltersButton(count: Int, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.94f else 1f, tween(120))
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        modifier = Modifier
+            .scale(scale)
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, VyseColors.stroke, shape)
+            .clickable(interactionSource = source, indication = null, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Tune, contentDescription = null, tint = VyseColors.text, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Filters", style = TextStyle(fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = VyseColors.text))
+        if (count > 0) {
+            Box(
+                modifier = Modifier
+                    .padding(start = 6.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(VyseColors.accent)
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+            ) {
+                Text("$count", style = TextStyle(fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color.Black))
+            }
+        }
+    }
+}
+
+/** Vyse's `_SortBar`: a row of sorts in a rounded tray, the picked one raised with an orange dot. */
+@Composable
+internal fun VyseSortBar(selected: String?, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
+    val trayShape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = modifier
+            .horizontalScrollCompat()
+            .clip(trayShape)
+            .background(Color.White.copy(alpha = 0.05f))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), trayShape)
+            .padding(4.dp),
+    ) {
+        VyseSorts.forEach { (key, label) ->
+            val on = key == selected
+            val background by animateColorAsState(if (on) Color(0xFF242842) else Color.Transparent, tween(220, easing = EaseOutCubic))
+            val dot by animateDpAsState(if (on) 6.dp else 0.dp, tween(220))
+            Row(
+                modifier = Modifier
+                    .then(if (on) Modifier.shadow(6.dp, RoundedCornerShape(9.dp), ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.35f)) else Modifier)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(background)
+                    .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { onPick(key) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(end = if (on) 7.dp else 0.dp)
+                        .size(dot)
+                        .clip(CircleShape)
+                        .background(VyseColors.accent),
+                )
+                Text(
+                    label,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold,
+                        color = if (on) VyseColors.text else VyseColors.textDim,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.horizontalScrollCompat(): Modifier =
+    this.then(Modifier.horizontalScroll(rememberScrollState()))
 
 /** Plain words for the debug log. */
 internal fun ForkServiceQuery.describe(): String = listOfNotNull(
@@ -275,112 +801,9 @@ internal fun ForkServiceQuery.describe(): String = listOfNotNull(
     genre?.let { "row genre $it" },
     if (yearFrom != null || yearTo != null) "years ${yearFrom ?: "…"}-${yearTo ?: "…"}" else null,
     "upcoming".takeIf { includeUpcoming },
-    if (minRating != null || maxRating != null) "rating ${minRating ?: 0}-${maxRating ?: 10}" else null,
+    if (hasRating) "rating ${minRating ?: 0.0}-${maxRating ?: 10.0}" else null,
     minVotes?.let { "votes $it+" },
     language?.let { "language $it" },
     "originals".takeIf { originals },
     "on ${streamingOn.joinToString("|").ifEmpty { "any service" }} ($region)",
 ).joinToString(", ")
-
-@Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
-    Column {
-        Text(
-            title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 10.dp),
-        )
-        content()
-    }
-}
-
-@Composable
-private fun Pill(label: String, selected: Boolean, star: Boolean = false, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
-    val background = if (selected) Color.White else Color.White.copy(alpha = 0.06f)
-    val textColor = if (selected) Color(0xFF111111) else MaterialTheme.colorScheme.onSurface
-    Row(
-        modifier = Modifier
-            .clip(shape)
-            .background(background)
-            .border(1.dp, Color.White.copy(alpha = if (selected) 0f else 0.08f), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (star) {
-            Icon(Icons.Rounded.Star, contentDescription = null, tint = Color(0xFFFFB020), modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-        }
-        Text(label, style = MaterialTheme.typography.bodyLarge, color = textColor, fontWeight = if (selected) FontWeight.SemiBold else null)
-    }
-}
-
-@Composable
-private fun Segmented(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Color.White.copy(alpha = 0.05f))
-            .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
-            .padding(5.dp),
-    ) {
-        options.forEach { (key, label) ->
-            val on = key == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (on) Color.White.copy(alpha = 0.14f) else Color.Transparent)
-                    .clickable { onSelect(key) }
-                    .padding(vertical = 11.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (on) FontWeight.SemiBold else null,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun YearBox(label: String, value: Int?, years: List<Int>, modifier: Modifier, onSelect: (Int?) -> Unit) {
-    DropBox(
-        text = value?.toString() ?: label,
-        options = listOf("Any") + years.map { it.toString() },
-        modifier = modifier,
-    ) { index -> onSelect(if (index == 0) null else years[index - 1]) }
-}
-
-@Composable
-private fun DropBox(text: String, options: List<String>, modifier: Modifier, onSelect: (Int) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(14.dp)
-    Box(modifier = modifier) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(Color.White.copy(alpha = 0.05f))
-                .border(1.dp, Color.White.copy(alpha = 0.08f), shape)
-                .clickable { open = true }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 320.dp)) {
-            options.forEachIndexed { index, option ->
-                DropdownMenuItem(text = { Text(option) }, onClick = { open = false; onSelect(index) })
-            }
-        }
-    }
-}

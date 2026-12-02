@@ -121,7 +121,6 @@ internal fun ForkServiceScreen(
     val specs = remember(providerId, region, type, prefs) {
         val base = ForkServiceQuery(providerId = providerId, region = region, type = type)
         prefs.effectiveServiceSectionOrder()
-            .filter { it !in prefs.servicePageHidden }
             .flatMap { key ->
                 val label = ForkServiceSections.firstOrNull { it.key == key }?.label?.replace("{s}", name) ?: key
                 when {
@@ -215,27 +214,6 @@ internal fun ForkServiceScreen(
                 ForkHome.openServiceGrid("$name: results", query)
             },
             onDismiss = { showFilters = false },
-        )
-    }
-}
-
-/** The "Filters" pill, with how many filters are on. */
-@Composable
-internal fun FiltersButton(count: Int, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(Color.White.copy(alpha = if (count > 0) 0.16f else 0.07f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
-        Text(
-            if (count > 0) "Filters · $count" else "Filters",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }
@@ -364,6 +342,15 @@ internal fun ForkServiceGridScreen(
                         FiltersButton(count = query.activeFilters) { showFilters = true }
                         Chip(label = "Hide watched", selected = hideWatched, onClick = { hideWatched = !hideWatched })
                     }
+                    // Vyse's sort bar.
+                    VyseSortBar(
+                        selected = if (query.gems) null else query.sort,
+                        onPick = { key ->
+                            ForkHome.log("grid sort: $key")
+                            query = query.copy(sort = key, gems = false)
+                        },
+                        modifier = Modifier.padding(bottom = 6.dp),
+                    )
                 }
             }
             items(shown, key = { it.stableKey() }) { item ->
@@ -402,6 +389,7 @@ internal fun ForkServiceGridScreen(
                 query = next
             },
             onDismiss = { showFilters = false },
+            applyOnDismiss = true,
         )
     }
 }

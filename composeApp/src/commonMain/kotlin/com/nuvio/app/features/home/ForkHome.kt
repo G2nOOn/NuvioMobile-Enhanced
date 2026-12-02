@@ -98,6 +98,8 @@ internal object ForkHomeRowStyle {
 
 @Serializable
 internal data class ForkHomeSnapshot(
+    /** Which rules built it. A saved Home from older rules is rebuilt on the next launch. */
+    val version: Int = 0,
     val builtAtMs: Long = 0L,
     val language: String = "",
     val seedKey: String = "",
@@ -131,6 +133,8 @@ internal object ForkHome {
     private const val EnabledKey = "fork_tmdb_home"
     private const val SnapshotKey = "fork_tmdb_home_snapshot_v1"
     private const val ImageBase = "https://image.tmdb.org/t/p/"
+    /** Bump when the way Home is built changes (2: more streaming services, new Auto country). */
+    private const val BuildVersion = 2
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -278,8 +282,9 @@ internal object ForkHome {
         val ageMs = nowMs() - snapshot.builtAtMs
         val maxAge = maxAgeMs()
         val seedsChanged = key != snapshot.seedKey && !(seeds.isEmpty() && snapshot.seedKey.isNotEmpty())
+        val outdated = snapshot.version < BuildVersion
         val needed = force || snapshot.rows.isEmpty() || ageMs > maxAge || seedsChanged ||
-            language != snapshot.language
+            language != snapshot.language || outdated
         if (!needed) {
             log("check: saved Home is ${ageMs / 60000} min old (refresh after ${maxAge / 60000} min), nothing to do")
             return
@@ -294,6 +299,7 @@ internal object ForkHome {
                 snapshot.rows.isEmpty() -> "nothing saved yet"
                 seedsChanged -> "new in your history (${seeds.firstOrNull()?.name})"
                 language != snapshot.language -> "language changed"
+                outdated -> "saved Home is from an older version (rules ${snapshot.version} -> $BuildVersion)"
                 else -> "saved Home is ${ageMs / 60000} min old"
             },
         )
@@ -560,6 +566,7 @@ internal object ForkHome {
         }.awaitAll().filterNotNull()
 
         ForkHomeSnapshot(
+            version = BuildVersion,
             builtAtMs = nowMs(),
             language = language,
             seedKey = seedKey(allSeeds, languages),

@@ -284,10 +284,6 @@ internal val ForkWantedServices = listOf(
 internal fun normaliseServiceName(name: String): String =
     name.lowercase().replace("+", "plus").filter { it.isLetterOrDigit() }
 
-/** Countries to choose from for the streaming services (Auto = each service's biggest). */
-internal val ForkServiceCountries = listOf(
-    "AU" to "Australia", "US" to "United States", "GB" to "United Kingdom", "IN" to "India",
-    "CA" to "Canada", "NZ" to "New Zealand", "IE" to "Ireland", "SG" to "Singapore",
-    "MY" to "Malaysia", "AE" to "UAE", "DE" to "Germany", "FR" to "France",
-)
+/** Countries to choose from (besides Global): only the USA and India (owner, 2 Dec). */
+internal val ForkServiceCountries = listOf("US" to "USA", "IN" to "India")
 

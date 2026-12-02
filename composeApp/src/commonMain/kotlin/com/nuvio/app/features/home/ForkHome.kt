@@ -141,7 +141,7 @@ internal object ForkHome {
     private const val SnapshotKey = "fork_tmdb_home_snapshot_v1"
     private const val ImageBase = "https://image.tmdb.org/t/p/"
     /** Bump when the way Home is built changes (2: more streaming services, new Auto country). */
-    private const val BuildVersion = 6 // 3: owner's services; 4: Sun NXT; 5: ZEE5, New episodes; 6: Top 10 series, AU-first countries, your languages
+    private const val BuildVersion = 7 // 3: owner's services; 4: Sun NXT; 5: ZEE5, New episodes; 6: Top 10 series, your languages; 7: Global/USA/India
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -845,12 +845,12 @@ internal object ForkHome {
     }
 
     /**
-     * The country a service uses on Auto: Australia when the service is there, then the US, UK,
-     * India, Canada; otherwise wherever it's biggest. (Hulu -> US, JioHotstar -> India.)
+     * The country a service uses on Global: where it's biggest worldwide, but the USA (then
+     * India) when it's nearly as big there. Only the USA, India or the service's own country.
      */
     private fun autoRegion(priorities: Map<String, Int>): String {
-        RegionPreference.firstOrNull { it in priorities }?.let { return it }
         val best = priorities.values.minOrNull() ?: return "US"
+        RegionPreference.firstOrNull { region -> (priorities[region] ?: 999) <= best + 3 }?.let { return it }
         return priorities.filterValues { it == best }.keys.minOrNull() ?: "US"
     }
 
@@ -912,7 +912,11 @@ internal object ForkHome {
                     val services = row.services
                         .filter { it.id !in prefs.hiddenServices }
                         .sortedBy { service -> prefs.serviceOrder.indexOf(service.id).let { if (it < 0) 999 else it } }
-                        .map { service -> prefs.serviceRegion?.let { service.copy(region = it) } ?: service }
+                        // A country picked before the list was cut to USA/India counts as Global.
+                        .map { service ->
+                            prefs.serviceRegion?.takeIf { code -> ForkServiceCountries.any { it.first == code } }
+                                ?.let { service.copy(region = it) } ?: service
+                        }
                     return@mapNotNull if (services.isEmpty()) null else row.copy(services = services)
                 }
                 val titles = row.titles.filter { it.visible(blockedIds, blockedGenres) }
@@ -1203,7 +1207,7 @@ private val GenreNames = mapOf(
     10766 to "Soap", 10767 to "Talk", 10768 to "War",
 )
 
-private val RegionPreference = listOf("AU", "US", "GB", "IN", "CA")
+private val RegionPreference = listOf("US", "IN")
 
 // -------------------------------------------------------------------- TMDB json
 

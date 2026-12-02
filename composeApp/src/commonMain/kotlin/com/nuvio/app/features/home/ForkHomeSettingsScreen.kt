@@ -238,13 +238,13 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                     SettingsGroup(isTablet = isTablet) {
                         SettingsChipRow(
                             title = "Country",
-                            description = "Which country's catalog the service pages show. Auto: each service's " +
-                                "biggest country (JioHotstar, SonyLIV and Sun NXT use India).",
+                            description = "Which country's catalogue the service pages show. Global: each service's " +
+                                "main country, using the USA or India when it's nearly as big there.",
                             isTablet = isTablet,
                         ) {
                             Chip(
-                                label = "Auto",
-                                selected = prefs.serviceRegion == null,
+                                label = "Global",
+                                selected = prefs.serviceRegion == null || ForkServiceCountries.none { it.first == prefs.serviceRegion },
                                 onClick = { ForkHome.updatePrefs { it.copy(serviceRegion = null) } },
                             )
                             ForkServiceCountries.forEach { (code, name) ->

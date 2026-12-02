@@ -854,6 +854,15 @@ internal object ForkHome {
         return priorities.filterValues { it == best }.keys.minOrNull() ?: "US"
     }
 
+    private suspend fun providers(endpoint: String, apiKey: String): List<TmdbProvider> {
+        val url = buildTmdbUrl(endpoint, apiKey, mapOf("language" to "en-US"))
+        return limit.withPermit {
+            runCatching { json.decodeFromString<TmdbProviderList>(httpGetText(url)).results }
+                .onFailure { log("$endpoint failed: ${it.message}") }
+                .getOrNull()
+        }.orEmpty()
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun currentLanguage(): String = normalizeTmdbLanguage(TmdbSettingsRepository.snapshot().language)

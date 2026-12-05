@@ -437,8 +437,10 @@ final class PosterFlightAnimator {
     /// the bottom) for the photo, so a card under one of them isn't photographed with it.
     private static func hideNavigationBar() -> HiddenBars? {
         let navigation = visibleNavigationController()
-        let nav = navigation?.navigationBar.flatMap { $0.isHidden || $0.alpha == 0 ? nil : $0 }
-        let tab = navigation?.tabBarController?.tabBar.flatMap { $0.isHidden || $0.alpha == 0 ? nil : $0 }
+        var nav: UINavigationBar? = navigation?.navigationBar
+        if let shown = nav, shown.isHidden || shown.alpha == 0 { nav = nil }
+        var tab: UITabBar? = navigation?.tabBarController?.tabBar
+        if let shown = tab, shown.isHidden || shown.alpha == 0 { tab = nil }
         guard nav != nil || tab != nil else { return nil }
         let hidden = HiddenBars(nav: nav, navAlpha: nav?.alpha ?? 1, tab: tab, tabAlpha: tab?.alpha ?? 1)
         nav?.alpha = 0

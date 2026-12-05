@@ -151,20 +151,14 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                     SettingsGroup(isTablet = isTablet) {
                         SettingsChipRow(
                             title = "Poster style",
-                            description = "TMDB: the normal posters. BetterPosters (btttr.cc): posters with " +
-                                "trending tags, the rating and the genre on them. If one can't load, the normal " +
-                                "poster shows instead.",
+                            description = "TMDB: the normal posters. BetterPosters (btttr.cc): cleaner, nicer " +
+                                "posters. If one can't load, the normal poster shows instead.",
                             isTablet = isTablet,
                         ) {
                             Chip(label = "TMDB", selected = source == ForkPosterSource.Tmdb, onClick = { ForkPosterSources.pick(ForkPosterSource.Tmdb) })
                             Chip(label = "BetterPosters", selected = source == ForkPosterSource.BetterPosters, onClick = { ForkPosterSources.pick(ForkPosterSource.BetterPosters) })
                             if (source == ForkPosterSource.Custom) Chip(label = "Your own link", selected = true, onClick = {})
                         }
-                        HintText(
-                            "Want a different look (badges, rating source, language)? Set it up at " +
-                                "btttr.cc/configure, copy your poster link, and paste it in Settings > " +
-                                "Poster Card Style > Custom poster source.",
-                        )
                     }
                 }
             }

@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
@@ -116,6 +115,7 @@ fun NuvioScreen(
     topPadding: Dp? = null,
     listState: LazyListState = rememberLazyListState(),
     autoHidesNativeTabBar: Boolean = false,
+    onReorder: ((fromKey: Any, toKey: Any) -> Boolean)? = null,
     cacheWindow: LazyLayoutCacheWindow? = null, // Fork: compose rows ahead (Home)
     content: LazyListScope.() -> Unit,
 ) {
@@ -134,34 +134,26 @@ fun NuvioScreen(
         tokens.spacing.screenTop + statusBarTop + nuvioPlatformExtraTopPadding
     }
     CompositionLocalProvider(LocalNuvioScreenMetrics provides metrics) {
-        val listModifier = modifier
-            .fillMaxSize()
-            .background(screenBackground)
-        val listPadding = PaddingValues(
-            start = horizontalPadding,
-            top = resolvedTopPadding,
-            end = horizontalPadding,
-            bottom = nuvioSafeBottomPadding(tokens.spacing.screenBottom),
-        ).withVerticalBar()
-        val listArrangement = Arrangement.spacedBy(tokens.spacing.listGap)
-        if (cacheWindow != null) {
-            LazyColumn(
-                state = listState,
-                modifier = listModifier,
-                contentPadding = listPadding,
-                verticalArrangement = listArrangement,
-                cacheWindow = cacheWindow,
-                content = content,
-            )
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = listModifier,
-                contentPadding = listPadding,
-                verticalArrangement = listArrangement,
-                content = content,
-            )
-        }
+        NuvioReorderableLazyColumn(
+            state = listState,
+            onReorder = onReorder,
+            itemSpacing = tokens.spacing.listGap,
+            modifier = modifier
+                .fillMaxSize()
+                .background(screenBackground),
+            contentPadding = PaddingValues(
+                start = horizontalPadding,
+                top = resolvedTopPadding,
+                end = horizontalPadding,
+                bottom = nuvioSafeBottomPadding(tokens.spacing.screenBottom),
+            ).withVerticalBar(),
+            scrollThresholdPadding = PaddingValues(
+                top = statusBarTop + nuvioPlatformExtraTopPadding + NuvioTokens.Space.s64,
+                bottom = nuvioSafeBottomPadding(0.dp),
+            ),
+            cacheWindow = cacheWindow, // Fork
+            content = content,
+        )
     }
 }
 

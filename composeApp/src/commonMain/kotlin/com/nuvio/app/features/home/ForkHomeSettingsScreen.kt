@@ -172,6 +172,16 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                             }
                             if (source == ForkPosterSource.Custom) Chip(label = "Your own link", selected = true, onClick = {})
                         }
+                        SettingsChipRow(
+                            title = "Title page picture",
+                            description = "The big picture at the top when you open a title, with BetterPosters on. " +
+                                "BetterPosters: the same poster, full size, its title stays. TMDB: TMDB's own " +
+                                "poster at its biggest size, then the logo. Try both and keep the sharper one.",
+                            isTablet = isTablet,
+                        ) {
+                            Chip(label = "BetterPosters", selected = !ForkTitlePicture.useTmdb, onClick = { ForkTitlePicture.update(false) })
+                            Chip(label = "TMDB", selected = ForkTitlePicture.useTmdb, onClick = { ForkTitlePicture.update(true) })
+                        }
                         if (source == ForkPosterSource.BetterPostersYours) {
                             HintText("Your style: " + ForkBetterPostersLink.describe(ForkBetterPostersLink.styleOf(pattern)))
                         }

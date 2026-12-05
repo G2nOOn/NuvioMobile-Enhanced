@@ -114,7 +114,7 @@ object TmdbMetadataService {
                     query = mapOf("include_image_language" to "null"),
                 ) ?: return@withLock null
                 val path = images.posters.firstOrNull { it.iso6391 == null && !it.filePath.isNullOrBlank() }?.filePath
-                val url = buildImageUrl(path, "w780").orEmpty()
+                val url = buildImageUrl(path, "original").orEmpty()
                 synchronized(enrichmentCacheLock) {
                     textlessCache[key] = url
                     if (textlessCache.size > 200) textlessCache.remove(textlessCache.keys.first())

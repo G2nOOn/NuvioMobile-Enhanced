@@ -281,12 +281,12 @@ internal fun forkPosterRequest(context: PlatformContext, url: String, fallbackUr
         .precision(Precision.INEXACT)
         .build()
 
-/** TMDB poster links at a bigger size for the full-width picture (other links stay as they are). */
+/** TMDB poster links at their biggest size for the full-width picture (other links stay as they are). */
 private fun sharperPoster(url: String): String? {
     if (!url.contains("image.tmdb.org/t/p/")) return null
     val size = url.substringAfter("/t/p/").substringBefore('/')
-    if (size == "w780" || size == "original" || size.isBlank()) return null
-    return url.replaceFirst("/t/p/$size/", "/t/p/w780/")
+    if (size == "original" || size.isBlank()) return null
+    return url.replaceFirst("/t/p/$size/", "/t/p/original/")
 }
 
 /** BetterPosters (btttr.cc): the artwork plus the show's logo near the bottom. */
@@ -317,7 +317,17 @@ private fun ForkPosterTop(
     val density = LocalDensity.current.density
     val key = "${data.type}:${data.id}"
     val posterUrl = data.posterUrl
-    val better = isBetterPoster(posterUrl)
+    // BetterPosters card, and the title page set to show TMDB's picture instead (Settings > Enhanced).
+    val tmdbInstead = isBetterPoster(posterUrl) && com.nuvio.app.features.home.ForkTitlePicture.useTmdb
+    val better = isBetterPoster(posterUrl) && !tmdbInstead
+    LaunchedEffect(key) {
+        if (isBetterPoster(posterUrl)) {
+            OpenTiming.log(
+                "full picture ($phase): BetterPosters card; title page picture set to " +
+                    if (tmdbInstead) "TMDB (${if (data.posterFallbackUrl != null) "TMDB poster known" else "NO TMDB poster known, keeping BetterPosters"})" else "BetterPosters",
+            )
+        }
+    }
 
     // TMDB's text-free poster (looked up once per title, cached).
     var textlessUrl by remember(key) {
@@ -405,8 +415,9 @@ private fun ForkPosterTop(
                 // card size (about a third of the screen width), which looks pixelated stretched
                 // across the screen. TMDB links also move up to the bigger w780 file; other links
                 // (BetterPosters) are decoded again from their own file at full size.
-                val sharp = remember(posterUrl, data.posterFallbackUrl) {
-                    val bigger = sharperPoster(posterUrl)
+                val sharp = remember(posterUrl, data.posterFallbackUrl, tmdbInstead) {
+                    val tmdbPoster = data.posterFallbackUrl?.takeIf { tmdbInstead }
+                    val bigger = tmdbPoster?.let { sharperPoster(it) ?: it } ?: sharperPoster(posterUrl)
                     ImageRequest.Builder(context)
                         .data(bigger ?: posterUrl)
                         .memoryCacheKey("${bigger ?: posterUrl}#fork-full")
@@ -429,7 +440,7 @@ private fun ForkPosterTop(
                             sharpLoaded = true
                             val image = it.result.image
                             OpenTiming.log(
-                                "full picture ($phase): full-size copy${if (better) " (BetterPosters)" else " (w780)"} from " +
+                                "full picture ($phase): full-size copy${if (better) " (BetterPosters)" else if (tmdbInstead) " (TMDB instead of BetterPosters)" else " (TMDB original)"} from " +
                                     "${it.result.dataSource}, ${image.width}x${image.height} px for a $screenPx px wide screen",
                             )
                         },

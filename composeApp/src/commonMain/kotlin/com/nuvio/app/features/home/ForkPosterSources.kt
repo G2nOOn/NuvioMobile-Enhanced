@@ -4,6 +4,9 @@ import com.nuvio.app.core.poster.CustomPosterScreen
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.core.poster.withCustomPosterUrls
 import com.nuvio.app.core.ui.smooth.SmoothnessPlatform
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 
 /*
  * Fork: a one-tap poster style in Settings > Enhanced. It just fills (or clears) the app's own
@@ -93,5 +96,24 @@ internal object ForkPosterSources {
             ForkPosterSource.BetterPostersYours -> "BetterPosters (${ForkBetterPostersLink.describe(ForkBetterPostersLink.styleOf(pattern))})"
             ForkPosterSource.Custom -> "custom link (${pattern.substringAfter("://").substringBefore('/')})"
         }
+    }
+}
+
+/**
+ * Fork: which picture the full-width title page uses when the posters are BetterPosters.
+ *  - BetterPosters: the same poster you tapped, at full size (its own title stays, nothing switches).
+ *  - TMDB: TMDB's own poster at its biggest size; then the text-free one with the logo, like the
+ *    normal posters. Pick whichever looks sharper on your phone.
+ */
+internal object ForkTitlePicture {
+    private const val Key = "fork_title_picture_v1"
+
+    var useTmdb by mutableStateOf(runCatching { SmoothnessPlatform.loadString(Key) }.getOrNull() == "tmdb")
+        private set
+
+    fun update(tmdb: Boolean) {
+        useTmdb = tmdb
+        runCatching { SmoothnessPlatform.saveString(Key, if (tmdb) "tmdb" else "same") }
+        ForkHome.log("posters: title page picture now ${if (tmdb) "TMDB (biggest size)" else "the same BetterPoster"}")
     }
 }

@@ -120,10 +120,19 @@ fun SearchScreen(
         }
     }
 
+    // Fork: only a NEW tap on the Search tab opens the keyboard. The count stays above 0 after one
+    // tap, so coming back from a title (the screen becomes active again) used to open search and
+    // the keyboard every time.
+    var handledSearchFocusRequest by rememberSaveable { mutableIntStateOf(0) }
     ScreenActivityEffect(searchFocusRequestCount) { screenActive ->
-        if (screenActive && searchFocusRequestCount > 0) {
+        if (searchFocusRequestCount < handledSearchFocusRequest) {
+            handledSearchFocusRequest = searchFocusRequestCount // reset when you left the Search tab
+        }
+        if (screenActive && searchFocusRequestCount > handledSearchFocusRequest) {
+            handledSearchFocusRequest = searchFocusRequestCount
             isSearchVisible = true
             searchFocusRequest++
+            com.nuvio.app.features.home.ForkHome.log("search: Search tab tapped again, opening the keyboard")
         }
     }
 

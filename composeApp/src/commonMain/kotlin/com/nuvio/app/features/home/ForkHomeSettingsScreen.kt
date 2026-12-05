@@ -25,6 +25,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -135,6 +137,34 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                                 )
                             }
                         }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- posters
+            item {
+                // Uses the app's own "Custom poster source" (Settings > Poster Card Style), so the
+                // choice applies everywhere: For You Home, service pages, Discover and Luqman's screens.
+                val pattern by com.nuvio.app.core.poster.CustomPosterUrlRepository.pattern.collectAsState()
+                val source = ForkPosterSources.of(pattern)
+                SettingsSection(title = "POSTERS", isTablet = isTablet) {
+                    SettingsGroup(isTablet = isTablet) {
+                        SettingsChipRow(
+                            title = "Poster style",
+                            description = "TMDB: the normal posters. BetterPosters (btttr.cc): posters with " +
+                                "trending tags, the rating and the genre on them. If one can't load, the normal " +
+                                "poster shows instead.",
+                            isTablet = isTablet,
+                        ) {
+                            Chip(label = "TMDB", selected = source == ForkPosterSource.Tmdb, onClick = { ForkPosterSources.pick(ForkPosterSource.Tmdb) })
+                            Chip(label = "BetterPosters", selected = source == ForkPosterSource.BetterPosters, onClick = { ForkPosterSources.pick(ForkPosterSource.BetterPosters) })
+                            if (source == ForkPosterSource.Custom) Chip(label = "Your own link", selected = true, onClick = {})
+                        }
+                        HintText(
+                            "Want a different look (badges, rating source, language)? Set it up at " +
+                                "btttr.cc/configure, copy your poster link, and paste it in Settings > " +
+                                "Poster Card Style > Custom poster source.",
+                        )
                     }
                 }
             }

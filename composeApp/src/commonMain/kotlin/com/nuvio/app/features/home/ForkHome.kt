@@ -721,13 +721,23 @@ internal object ForkHome {
             for (i in 0 until longest) results.forEach { (titles, _) -> titles.getOrNull(i)?.let { add(it) } }
         }
         val blocked = ForkHomePrefsStore.prefs.let { prefs -> prefs.blocked.keys to prefs.blockedGenreIds() }
-        val visible = mixed.filter { it.visible(blocked.first, blocked.second) }.map { it.toMeta(heroImages = false) }
+        // Discover (all of TMDB) follows the Search poster setting; service pages follow Home.
+        val posterScreen = if (query.streamingOn.isEmpty() && !query.originals) {
+            com.nuvio.app.core.poster.CustomPosterScreen.SEARCH
+        } else {
+            com.nuvio.app.core.poster.CustomPosterScreen.HOME
+        }
+        val visible = ForkPosterSources.apply(
+            mixed.filter { it.visible(blocked.first, blocked.second) }.map { it.toMeta(heroImages = false) },
+            posterScreen,
+        )
         val more = results.any { (_, pages) -> page < pages }
         log(
             "${if (query.streamingOn.isEmpty() && !query.originals) "discover" else "service ${query.providerId}/${query.region}"} " +
                 "[${query.describe()}]" +
                 " page $page: ${visible.size} titles${if (mixed.size != visible.size) " (${mixed.size - visible.size} hidden)" else ""}" +
-                (if (more) ", more" else ", end"),
+                (if (more) ", more" else ", end") +
+                (if (page == 1) "; posters: ${ForkPosterSources.describe(posterScreen)}" else ""),
         )
         visible to more
     }
@@ -1030,14 +1040,18 @@ internal object ForkHome {
                 "showing ${uiRows.size}/${rows.size} rows (${if (prefs.autoOrder) "taste order" else "your order"}): " +
                     uiRows.joinToString { it.key } +
                     (if (removedTitles > 0) "; $removedTitles titles hidden (not interested/genres)" else "") +
-                    (if (prefs.hiddenRows.isNotEmpty()) "; rows off: ${prefs.hiddenRows.joinToString()}" else ""),
+                    (if (prefs.hiddenRows.isNotEmpty()) "; rows off: ${prefs.hiddenRows.joinToString()}" else "") +
+                    "; posters: ${ForkPosterSources.describe(com.nuvio.app.core.poster.CustomPosterScreen.HOME)}",
             )
         }
         return ForkHomeUi(
             loading = loading,
             hero = hero.filter { it.visible(blockedIds, blockedGenres) }.map { it.toMeta(heroImages = true) },
             rows = uiRows.map { row ->
-                val items = row.titles.map { it.toMeta(heroImages = false) }
+                val items = ForkPosterSources.apply(
+                    row.titles.map { it.toMeta(heroImages = false) },
+                    com.nuvio.app.core.poster.CustomPosterScreen.HOME,
+                )
                 val seeAll = row.seedId != null && row.seedType != null
                 ForkHomeRowUi(
                     key = row.key,

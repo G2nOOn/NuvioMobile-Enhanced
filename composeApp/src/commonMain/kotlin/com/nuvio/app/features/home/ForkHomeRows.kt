@@ -1,5 +1,7 @@
 package com.nuvio.app.features.home
 
+import kotlinx.coroutines.flow.drop
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
@@ -79,6 +81,14 @@ internal fun ForkHomeRefreshEffect(progress: List<WatchProgressEntry>, watched: 
     androidx.compose.runtime.SideEffect { ForkHome.seriesProgress = series }
     val latestSeeds by rememberUpdatedState(seeds)
     LaunchedEffect(Unit) { ForkHome.applyPosterDefaultsOnce() }
+    // Fork: the poster style (Settings > Enhanced > Posters, or Poster Card Style) changed: redraw rows.
+    LaunchedEffect(Unit) {
+        val repo = com.nuvio.app.core.poster.CustomPosterUrlRepository
+        repo.ensureLoaded()
+        kotlinx.coroutines.flow.combine(repo.pattern, repo.enabledScreens) { pattern, screens -> pattern to screens }
+            .drop(1)
+            .collect { ForkHome.refreshUi() }
+    }
     // Also checks again when the furthest watched episode of a show changes (New episodes).
     LaunchedEffect(seeds.take(3).map { it.id }, series.take(5).map { "${it.id}:${it.season}x${it.episode}" }) {
         // History loads in steps at launch; wait for it to settle.

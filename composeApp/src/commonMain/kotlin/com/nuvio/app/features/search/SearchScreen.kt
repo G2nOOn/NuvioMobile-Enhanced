@@ -147,10 +147,9 @@ fun SearchScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var lastRequestedQuery by rememberSaveable { mutableStateOf<String?>(null) }
     var observedOfflineState by remember { mutableStateOf(false) }
-    // Fork: Vyse's Discover (all of TMDB) in place of the addon Discover, with a switch back.
+    // Fork: Vyse's Discover (all of TMDB) in place of the addon Discover (with For You Home on).
     val forkDiscoverUi by com.nuvio.app.features.home.ForkDiscover.state.collectAsStateWithLifecycle()
-    val forkTmdbDiscover = com.nuvio.app.features.home.ForkHome.enabled &&
-        com.nuvio.app.features.home.ForkDiscover.source == "tmdb"
+    val forkTmdbDiscover = com.nuvio.app.features.home.ForkHome.enabled
     var forkFiltersOpen by remember { mutableStateOf(false) }
     LaunchedEffect(forkTmdbDiscover) {
         if (forkTmdbDiscover) com.nuvio.app.features.home.ForkDiscover.start()
@@ -360,12 +359,9 @@ fun SearchScreen(
                     androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(14.dp))
                     }
                     }
-                    if (query.isBlank() && com.nuvio.app.features.home.ForkHome.enabled) {
-                        com.nuvio.app.features.home.ForkDiscoverSourceBar(
-                            modifier = Modifier
-                                .padding(horizontal = 16.dp)
-                                .padding(top = 8.dp, bottom = if (forkTmdbDiscover) 12.dp else 0.dp),
-                        )
+                    // Fork: Discover always shows TMDB (the TMDB / Your addons switch was removed, 6 Dec).
+                    if (query.isBlank() && forkTmdbDiscover) {
+                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.height(8.dp))
                     }
                     if (query.isBlank() && !forkTmdbDiscover) {
                         DiscoverFilterRow(

@@ -193,7 +193,6 @@ internal data class ForkDiscoverUi(
 /** Vyse's DiscoverController: the query, the results, and paging. */
 internal object ForkDiscover {
     private const val QueryKey = "fork_discover_query_v1"
-    private const val SourceKey = "fork_discover_source_v1"
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var job: Job? = null
@@ -208,18 +207,6 @@ internal object ForkDiscover {
 
     private val _state = MutableStateFlow(ForkDiscoverUi(query = saved))
     val state: StateFlow<ForkDiscoverUi> = _state.asStateFlow()
-
-    /** "tmdb" (this page) or "addons" (Nuvio's own Discover of your addons' catalogs). */
-    var source by mutableStateOf(SmoothnessPlatform.loadString(SourceKey) ?: "tmdb")
-        private set
-
-    fun pickSource(value: String) {
-        if (value == source) return
-        source = value
-        runCatching { SmoothnessPlatform.saveString(SourceKey, value) }
-        ForkHome.log("discover: showing ${if (value == "tmdb") "TMDB" else "your addons' catalogs"}")
-        if (value == "tmdb") start()
-    }
 
     /** Loads the first page the first time Discover is shown. */
     fun start() {
@@ -310,17 +297,6 @@ internal object ForkDiscover {
 // ------------------------------------------------------------------------ UI
 
 private val EaseOutCubic = CubicBezierEasing(0.33f, 1f, 0.68f, 1f)
-
-/** TMDB or your addons, in the sort bar's look (Vyse's `_CatalogBar`). */
-@Composable
-internal fun ForkDiscoverSourceBar(modifier: Modifier = Modifier) {
-    VyseSortBar(
-        selected = ForkDiscover.source,
-        onPick = ForkDiscover::pickSource,
-        options = listOf("tmdb" to "TMDB", "addons" to "Your addons"),
-        modifier = modifier,
-    )
-}
 
 /**
  * Discover's list: subtitle with the count, sort bar and Filters, pills for what's set, the

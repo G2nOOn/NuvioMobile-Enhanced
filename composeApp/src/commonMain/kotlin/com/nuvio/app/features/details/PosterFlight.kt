@@ -90,7 +90,7 @@ object PosterFlight {
         pending = null
         pendingAt = null
         if (!SmoothnessMode.posterDetails) return
-        val topInset = env.topInsetDp ?: return // not the iPhone page system
+        env.topInsetDp ?: return // not the iPhone page system
         val d = env.density
         val w = cardPx.width / d
         val h = cardPx.height / d
@@ -99,19 +99,18 @@ object PosterFlight {
             w <= 0f || h < w * 1.2f -> log("tap: not a poster-shaped card (${w.toInt()}x${h.toInt()}), normal slide")
             cardImageUrl.isNullOrBlank() -> log("tap: card has no picture, normal slide")
             else -> {
-                // Same layout as ForkPosterTop: 52% of the width (160-240), 2:3, centred, below the bar.
-                val targetWidth = (env.screenWidthDp * 0.52f).coerceIn(160f, 240f)
+                // Same layout as ForkPosterTop: the whole poster across the full width, from the top.
                 pending = PosterFlightPlan(
                     cardX = (cardPx.left / d).toDouble(),
                     cardY = (cardPx.top / d).toDouble(),
                     cardWidth = w.toDouble(),
                     cardHeight = h.toDouble(),
                     cardCorner = cardCorner.value.toDouble(),
-                    targetX = ((env.screenWidthDp - targetWidth) / 2f).toDouble(),
-                    targetY = (topInset + 52f).toDouble(),
-                    targetWidth = targetWidth.toDouble(),
-                    targetHeight = (targetWidth * 1.5f).toDouble(),
-                    targetCorner = 14.0,
+                    targetX = 0.0,
+                    targetY = 0.0,
+                    targetWidth = env.screenWidthDp.toDouble(),
+                    targetHeight = (env.screenWidthDp * 1.5f).toDouble(),
+                    targetCorner = 0.0,
                     cardImageUrl = cardImageUrl,
                 )
                 pendingAt = TimeSource.Monotonic.markNow()

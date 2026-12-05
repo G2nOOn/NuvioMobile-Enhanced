@@ -70,9 +70,8 @@ import kotlin.time.TimeSource
 /**
  * Fork: Vyse-style details page top for phones ("Poster style details page", on by default).
  *
- * The tapped poster sits as a card on a soft, blurred copy of the artwork, with the logo and
- * genres under it. There's no title text: the logo fades in once it has loaded (the poster
- * already shows the title); without a logo the space stays empty. It's built from what the catalog card already showed, so the
+ * Apple TV style: the whole poster fills the width from the top, its bottom blending into the
+ * page, with the logo and genres on it (see ForkPosterTop). It's built from what the catalog card already showed, so the
  * loading page shows the finished top at once (no spinner), with grey blocks where the rest of
  * the page will go. When the details arrive the real page draws the same top from the same
  * catalog info, so the top doesn't move or change; only the parts below fill in.
@@ -282,9 +281,27 @@ internal fun forkPosterRequest(context: PlatformContext, url: String, fallbackUr
         .precision(Precision.INEXACT)
         .build()
 
+/** TMDB poster links at a bigger size for the full-width picture (other links stay as they are). */
+private fun sharperPoster(url: String): String? {
+    if (!url.contains("image.tmdb.org/t/p/")) return null
+    val size = url.substringAfter("/t/p/").substringBefore('/')
+    if (size == "w780" || size == "original" || size.isBlank()) return null
+    return url.replaceFirst("/t/p/$size/", "/t/p/w780/")
+}
+
+/** BetterPosters (btttr.cc): the artwork plus the show's logo near the bottom. */
+private fun isBetterPoster(url: String?): Boolean = url?.contains("btttr.cc") == true
+
+/** Titles whose textless picture + logo already showed, so the next copy of the page starts that way. */
+private val textlessShown = HashSet<String>()
+
 /**
- * The poster-style top: soft artwork behind (decoded small and stretched, so it's blurry without
- * a live blur), the poster card, then the logo and the genres.
+ * The Apple TV-style top (option 1): the whole poster, uncropped, across the full width from the
+ * very top, its bottom blending into the page colour. The tapped poster glides up into it
+ * (PosterFlight.swift). Then, once TMDB's poster without text and the logo are both loaded, the
+ * picture dissolves to the text-free one while the logo fades in at the bottom: the printed title
+ * gives way to the logo in nearly the same spot (BetterPosters print it there too).
+ * No logo or no text-free poster: the tapped poster stays, with its own title and no logo.
  */
 @Composable
 private fun ForkPosterTop(
@@ -297,156 +314,185 @@ private fun ForkPosterTop(
     onHeightChanged: (Int) -> Unit = {},
 ) {
     val context = LocalPlatformContext.current
-    val topPadding = if (LocalUseNativeNavigation.current) {
-        platformPhysicalTopInset() + 52.dp
-    } else {
-        WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 56.dp
+    val density = LocalDensity.current.density
+    val key = "${data.type}:${data.id}"
+    val posterUrl = data.posterUrl
+    val better = isBetterPoster(posterUrl)
+
+    // TMDB's text-free poster (looked up once per title, cached).
+    var textlessUrl by remember(key) {
+        mutableStateOf(com.nuvio.app.features.tmdb.TmdbMetadataService.cachedTextlessPoster(data.id, data.type)?.ifBlank { null })
     }
+    LaunchedEffect(key) {
+        if (textlessUrl != null || data.id.isBlank()) return@LaunchedEffect
+        val mark = TimeSource.Monotonic.markNow()
+        val found = runCatching {
+            com.nuvio.app.features.tmdb.TmdbMetadataService.fetchTextlessPoster(data.id, data.type)
+        }.getOrNull()
+        textlessUrl = found
+        OpenTiming.log(
+            "full picture ($phase): text-free poster ${if (found != null) "found" else "NOT found (keeping the tapped poster)"} " +
+                "after ${mark.elapsedNow().inWholeMilliseconds} ms",
+        )
+    }
+    var textlessLoaded by remember(key, textlessUrl) { mutableStateOf(false) }
+    var logoLoaded by remember(key, data.logoUrl) { mutableStateOf(false) }
+    var sharpLoaded by remember(key, posterUrl) { mutableStateOf(false) }
+    val alreadyShown = key in textlessShown
+    val swap = textlessUrl != null && textlessLoaded && logoLoaded
+    val swapAlpha by animateFloatAsState(
+        targetValue = if (swap) 1f else 0f,
+        animationSpec = tween(if (alreadyShown) 0 else 420),
+        label = "fork_full_picture_swap",
+    )
+    LaunchedEffect(swap) {
+        if (swap) {
+            textlessShown += key
+            OpenTiming.log(
+                "full picture ($phase): ${if (alreadyShown) "text-free picture + logo shown at once (seen before)" else "dissolving to the text-free picture, logo fading in"}" +
+                    (if (better) " (BetterPosters title -> logo)" else ""),
+            )
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .onSizeChanged { onHeightChanged(it.height) },
     ) {
-        val posterWidth = (maxWidth * 0.52f).coerceIn(160.dp, 240.dp)
-        val backgroundUrl = data.backdropUrl ?: data.posterUrl
+        val pictureHeight = maxWidth * 1.5f
         Box(
             modifier = Modifier
-                .matchParentSize()
-                .graphicsLayer { clip = true },
+                .fillMaxWidth()
+                .height(pictureHeight)
+                // Hidden while the tapped poster glides here (PosterFlight.swift).
+                .graphicsLayer { alpha = if (PosterFlight.pagePosterHidden) 0f else 1f }
+                .onGloballyPositioned { coordinates ->
+                    val position = coordinates.positionInRoot()
+                    PosterFlight.reportPagePoster(
+                        androidx.compose.ui.geometry.Rect(
+                            left = position.x,
+                            top = position.y,
+                            right = position.x + coordinates.size.width,
+                            bottom = position.y + coordinates.size.height,
+                        ),
+                        density,
+                    )
+                },
         ) {
-            if (backgroundUrl != null) {
-                val softRequest = remember(backgroundUrl) {
-                    ImageRequest.Builder(context)
-                        .data(backgroundUrl)
-                        .size(96, 96)
-                        .memoryCacheKey("$backgroundUrl#fork-soft")
-                        .build()
+            if (posterUrl != null) {
+                // 1. The tapped card's picture (already in memory, so it's there the moment the glide lands).
+                val request = remember(posterUrl, data.posterFallbackUrl) {
+                    forkPosterRequest(context, posterUrl, data.posterFallbackUrl)
                 }
                 AsyncImage(
-                    model = softRequest,
-                    contentDescription = null,
+                    model = request,
+                    contentDescription = data.name,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationY = scrollOffset() * 0.5f
-                            scaleX = 1.2f
-                            scaleY = 1.2f
-                        },
+                    modifier = Modifier.fillMaxSize(),
                     onSuccess = { state ->
                         onBackdropLoaded?.invoke(state.painter, null)
-                        OpenTiming.log("poster top ($phase): soft background from ${state.result.dataSource}")
+                        OpenTiming.log("full picture ($phase): tapped poster from ${state.result.dataSource}${if (better) " (BetterPosters)" else ""}")
                     },
-                    onError = { OpenTiming.log("poster top ($phase): soft background FAILED: ${DetailsWarmup.errorText(it.result.throwable)}") },
+                    onError = { OpenTiming.log("full picture ($phase): tapped poster FAILED: ${DetailsWarmup.errorText(it.result.throwable)}") },
+                )
+                // 2. The same poster, sharper (TMDB links only), fading over it.
+                val sharp = remember(posterUrl) { sharperPoster(posterUrl) }
+                if (sharp != null) {
+                    val sharpAlpha by animateFloatAsState(if (sharpLoaded) 1f else 0f, tween(220), label = "fork_full_picture_sharp")
+                    AsyncImage(
+                        model = sharp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = sharpAlpha },
+                        onSuccess = {
+                            sharpLoaded = true
+                            OpenTiming.log("full picture ($phase): sharper copy (w780) from ${it.result.dataSource}")
+                        },
+                    )
+                }
+            }
+            // 3. TMDB's text-free poster, shown once the logo is ready too.
+            val textless = textlessUrl
+            if (textless != null) {
+                AsyncImage(
+                    model = textless,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = swapAlpha },
+                    onSuccess = {
+                        textlessLoaded = true
+                        OpenTiming.log("full picture ($phase): text-free poster from ${it.result.dataSource}")
+                    },
+                    onError = { OpenTiming.log("full picture ($phase): text-free poster FAILED, keeping the tapped one") },
                 )
             }
+            // The bottom melts into the page colour (no hard edge, no corners).
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to gradientColor.copy(alpha = 0.45f),
-                            0.6f to gradientColor.copy(alpha = 0.62f),
+                            0f to Color.Black.copy(alpha = 0.18f),
+                            0.12f to Color.Transparent,
+                            0.55f to Color.Transparent,
+                            0.82f to gradientColor.copy(alpha = 0.78f),
                             1f to gradientColor,
                         ),
                     ),
             )
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = topPadding, bottom = 10.dp, start = 18.dp, end = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            val shape = RoundedCornerShape(14.dp)
-            val density = LocalDensity.current.density
-            Box(
+            // Logo and genres sit on the bottom of the picture.
+            Column(
                 modifier = Modifier
-                    .width(posterWidth)
-                    .aspectRatio(2f / 3f)
-                    // Hidden while the tapped poster glides here (PosterFlight.swift).
-                    .graphicsLayer { alpha = if (PosterFlight.pagePosterHidden) 0f else 1f }
-                    .onGloballyPositioned { coordinates ->
-                        // Where the poster is on screen, for the glide back to the card.
-                        val position = coordinates.positionInRoot()
-                        PosterFlight.reportPagePoster(
-                            androidx.compose.ui.geometry.Rect(
-                                left = position.x,
-                                top = position.y,
-                                right = position.x + coordinates.size.width,
-                                bottom = position.y + coordinates.size.height,
-                            ),
-                            density,
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, bottom = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.78f)
+                        .height(86.dp),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    val logoUrl = data.logoUrl
+                    if (logoUrl != null) {
+                        AsyncImage(
+                            model = logoUrl,
+                            contentDescription = data.name,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.BottomCenter,
+                            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = swapAlpha },
+                            onSuccess = {
+                                logoLoaded = true
+                                OpenTiming.log("full picture ($phase): logo from ${it.result.dataSource}")
+                            },
+                            onError = { OpenTiming.log("full picture ($phase): logo FAILED, keeping the tapped poster's own title") },
                         )
                     }
-                    .shadow(elevation = 24.dp, shape = shape)
-                    .clip(shape)
-                    .background(Color.White.copy(alpha = 0.06f)),
-            ) {
-                val posterUrl = data.posterUrl
-                if (posterUrl != null) {
-                    val request = remember(posterUrl, data.posterFallbackUrl) {
-                        forkPosterRequest(context, posterUrl, data.posterFallbackUrl)
-                    }
-                    AsyncImage(
-                        model = request,
-                        contentDescription = data.name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                        onSuccess = { OpenTiming.log("poster top ($phase): poster from ${it.result.dataSource}") },
-                        onError = { OpenTiming.log("poster top ($phase): poster FAILED: ${DetailsWarmup.errorText(it.result.throwable)}") },
-                    )
                 }
+                Spacer(modifier = Modifier.height(10.dp))
+                val genresAlpha by animateFloatAsState(
+                    targetValue = if (data.genres.isEmpty()) 0f else 1f,
+                    animationSpec = tween(260),
+                    label = "fork_poster_top_genres",
+                )
+                Text(
+                    text = data.genres.take(3).joinToString(" • "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(20.dp)
+                        .graphicsLayer { alpha = genresAlpha },
+                )
             }
-            Spacer(modifier = Modifier.height(18.dp))
-            // The logo fades in once loaded; no title text (the poster already shows the title).
-            var logoLoaded by remember(data.logoUrl) { mutableStateOf(false) }
-            val logoAlpha by animateFloatAsState(
-                targetValue = if (logoLoaded) 1f else 0f,
-                animationSpec = tween(260),
-                label = "fork_poster_top_logo",
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.62f)
-                    .height(64.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                val logoUrl = data.logoUrl
-                if (logoUrl != null) {
-                    AsyncImage(
-                        model = logoUrl,
-                        contentDescription = data.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = logoAlpha },
-                        onSuccess = {
-                            logoLoaded = true
-                            OpenTiming.log("poster top ($phase): logo from ${it.result.dataSource}, fading in")
-                        },
-                        onError = { OpenTiming.log("poster top ($phase): logo FAILED, space left empty") },
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            val genresAlpha by animateFloatAsState(
-                targetValue = if (data.genres.isEmpty()) 0f else 1f,
-                animationSpec = tween(260),
-                label = "fork_poster_top_genres",
-            )
-            Text(
-                text = data.genres.take(3).joinToString(" • "),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(20.dp)
-                    .graphicsLayer { alpha = genresAlpha },
-            )
         }
+    }
+    LaunchedEffect(key, data.logoUrl) {
+        if (data.logoUrl == null) OpenTiming.log("full picture ($phase): no logo yet, the tapped poster keeps its own title")
     }
 }
 

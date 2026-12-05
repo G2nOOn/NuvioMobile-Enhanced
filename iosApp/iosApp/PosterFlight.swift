@@ -90,6 +90,11 @@ final class PosterFlightAnimator {
         hole.layer.cornerRadius = flight.cardCorner + 2
         screenShot.addSubview(hole)
         let holder = makeHolder(posterShot, frame: flight.card, corner: flight.cardCorner)
+        // Full picture: its bottom melts into the page colour as it grows (same fade as the page),
+        // which also hides the card's rounded bottom corners.
+        let fullPicture = flight.targetCorner == 0 && flight.target.minX == 0
+        let melt = makeMelt(in: holder)
+        melt.alpha = 0
         container.addSubview(holder)
         window.addSubview(container)
         overlay = container
@@ -104,7 +109,7 @@ final class PosterFlightAnimator {
         flights[wrapper.id] = flight
         log("open: page pushed without the slide, poster gliding from \(Self.describe(flight.card)) to \(Self.describe(flight.target))")
         let landingCorner = max(flight.targetCorner, flight.cardCorner * flight.target.width / max(flight.card.width, 1))
-        log("open: corners card \(Int(flight.cardCorner)) -> flying \(Int(landingCorner)) (page poster \(Int(flight.targetCorner))), no shadow, \(Int(openDuration * 1000)) ms")
+        log("open: corners card \(Int(flight.cardCorner)) -> flying \(Int(landingCorner)) (page poster \(Int(flight.targetCorner))), no shadow, \(Int(openDuration * 1000)) ms" + (fullPicture ? ", full picture: growing to the full width, bottom melting into the page" : ""))
 
         let started = CACurrentMediaTime()
         // The old screen fades and sinks a little quicker than the poster travels.
@@ -118,8 +123,11 @@ final class PosterFlightAnimator {
             controlPoint2: glideCurve.1
         ) {
             holder.frame = flight.target
+            if fullPicture { melt.alpha = 1 }
             // The card's photo keeps its own rounded corners as it grows, so the clip grows with
             // them. A smaller clip would show the dark background around the card's corners.
+            // (Full picture: the top corners sit under the screen's own rounded corners and the
+            // bottom ones melt away.)
             holder.subviews.first?.layer.cornerRadius = max(
                 flight.targetCorner,
                 flight.cardCorner * flight.target.width / max(flight.card.width, 1)
@@ -264,6 +272,26 @@ final class PosterFlightAnimator {
         return holder
     }
 
+    /// The fade at the bottom of the full picture (matches ForkPosterTop's gradient on the default
+    /// page colour).
+    private func makeMelt(in holder: UIView) -> UIView {
+        let clip = holder.subviews.first ?? holder
+        let melt = MeltView(frame: clip.bounds)
+        melt.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        melt.isUserInteractionEnabled = false
+        let gradient = melt.layer as! CAGradientLayer
+        gradient.colors = [
+            UIColor.black.withAlphaComponent(0.18).cgColor,
+            UIColor.clear.cgColor,
+            UIColor.clear.cgColor,
+            pageBackground.withAlphaComponent(0.78).cgColor,
+            pageBackground.cgColor,
+        ]
+        gradient.locations = [0, 0.12, 0.55, 0.82, 1]
+        clip.addSubview(melt)
+        return melt
+    }
+
     /// Safety net: never leave the overlay on screen.
     private func removeOverlayLater(_ container: UIView) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -306,4 +334,9 @@ final class PosterFlightAnimator {
         visit(root)
         return best
     }
+}
+
+/// A view whose own layer is a gradient, so it stretches with the flying picture.
+private final class MeltView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
 }

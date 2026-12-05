@@ -33,10 +33,15 @@ class PosterFlightPlan(
     val targetCorner: Double,
     /** The tapped card's picture, so the card can be hidden while the poster flies back into it. */
     val cardImageUrl: String,
+    /** Its fallback link (custom poster sources), to find the same picture in memory on the way back. */
+    val cardFallbackUrl: String?,
 )
 
 /** How the bottom of the page's full picture melts into the page: its colour and where the fade starts (0-1). */
 class PosterFlightMelt(val red: Double, val green: Double, val blue: Double, val start: Double, val strong: Double)
+
+/** The real poster picture as the phone's own image type (a UIImage on iPhone), or null. */
+internal expect fun posterFlightPlatformImage(image: coil3.Image): Any?
 
 /** A rectangle in screen points. */
 class PosterFlightRect(val x: Double, val y: Double, val width: Double, val height: Double)
@@ -88,6 +93,24 @@ object PosterFlight {
 
     /** Where the open page's poster card is right now (points), for the glide back. */
     private var pagePoster: PosterFlightRect? = null
+
+    /** The real picture for the glide that's about to start (UIImage), once it has loaded. */
+    private var flightPicture: Any? = null
+    private var flightPictureFor: String? = null
+
+    /** The picture for the planned glide, or null while it's still loading (Swift waits a little). */
+    fun flightPicture(cardImageUrl: String): Any? = flightPicture.takeIf { flightPictureFor == cardImageUrl }
+
+    /**
+     * The sharpest picture for flying back into a card: the sharp copy the page shows, if it's in
+     * memory, else the picture the glide flew in with. Null: Swift photographs the screen instead.
+     */
+    fun backPicture(cardImageUrl: String, cardFallbackUrl: String?): Any? {
+        val sharp = DetailsWarmup.sharpInMemory(cardImageUrl, cardFallbackUrl)
+        val picture = sharp?.let { runCatching { posterFlightPlatformImage(it) }.getOrNull() }
+        log("back: flying ${if (picture != null) "the sharp copy (${sharp?.width}x${sharp?.height} px)" else "the picture it came in with"}")
+        return picture
+    }
 
     fun log(message: String) {
         InAppLogger.info(Tag, message)
@@ -144,12 +167,34 @@ object PosterFlight {
                     targetHeight = (env.screenWidthDp * 1.5f).toDouble(),
                     targetCorner = 0.0,
                     cardImageUrl = cardImageUrl,
+                    cardFallbackUrl = DetailsWarmup.tappedFallback(),
                 )
                 pendingAt = TimeSource.Monotonic.markNow()
                 flyingCardImageUrl = cardImageUrl
                 melt = null // the new page reports its own
                 meltLogged = null
                 DetailsWarmup.prefetchSharpPoster()
+                // The real picture for the glide (Swift waits up to ~0.2 s for it, else photographs).
+                flightPicture = null
+                flightPictureFor = null
+                val mark = TimeSource.Monotonic.markNow()
+                ribbonScope.launch {
+                    val loaded = runCatching { DetailsWarmup.loadFlightPicture() }.getOrNull()
+                    val picture = loaded?.let {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                            runCatching { posterFlightPlatformImage(it.first) }.getOrNull()
+                        }
+                    }
+                    if (picture != null) {
+                        flightPicture = picture
+                        flightPictureFor = cardImageUrl
+                    }
+                    log(
+                        "tap: real picture ${if (picture != null) "ready" else "NOT ready (will photograph the card)"} after " +
+                            "${mark.elapsedNow().inWholeMilliseconds} ms" +
+                            (loaded?.let { ": ${it.second}, ${it.first.width}x${it.first.height} px" } ?: ""),
+                    )
+                }
                 // If the page never opens (the title couldn't be found), show the ribbon again.
                 ribbonScope.launch {
                     kotlinx.coroutines.delay(3_000)

@@ -165,6 +165,31 @@ internal object DetailsWarmup {
      * so it's often ready by the time the poster lands. Only for poster-shaped cards: a landscape
      * card (Continue watching) would download a big backdrop file nothing shows.
      */
+    /**
+     * Fork: the picture for the poster glide. The sharp copy if it's already in memory (opened
+     * before), otherwise the tapped poster's own file decoded at full size (usually from disk).
+     */
+    internal suspend fun loadFlightPicture(): Pair<coil3.Image, String>? {
+        val poster = tappedPoster ?: return null
+        val context = imageContext ?: return null
+        val loader = SingletonImageLoader.get(context)
+        sharpInMemory(poster.first, poster.second)?.let { return it to "sharp copy already in memory" }
+        val result = loader.execute(forkFlyPosterRequest(context, poster.first, poster.second))
+        val image = (result as? coil3.request.SuccessResult)?.image ?: return null
+        return image to "poster file from ${result.dataSource}"
+    }
+
+    /** The full picture's sharp copy, only if it's already in memory (never downloads). */
+    internal fun sharpInMemory(url: String, fallbackUrl: String?): coil3.Image? {
+        val context = imageContext ?: return null
+        val request = forkSharpPosterRequest(context, url, fallbackUrl)
+        val key = request.memoryCacheKey ?: return null
+        return SingletonImageLoader.get(context).memoryCache?.get(MemoryCache.Key(key, request.memoryCacheKeyExtras))?.image
+    }
+
+    /** The tapped poster's fallback link (the original before a custom poster link). */
+    internal fun tappedFallback(): String? = tappedPoster?.second
+
     internal fun prefetchSharpPoster() {
         val poster = tappedPoster ?: return
         val context = imageContext ?: return

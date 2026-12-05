@@ -318,6 +318,24 @@ internal fun forkPosterRequest(context: PlatformContext, url: String, fallbackUr
         .precision(Precision.INEXACT)
         .build()
 
+/**
+ * The tapped poster's own file decoded at up to screen size (the card's copy is decoded at card
+ * size). The glide flies this picture, and the page draws the same one under the sharp copy, so
+ * the hand-over when the poster lands is the identical picture.
+ */
+internal fun forkFlyPosterRequest(context: PlatformContext, url: String, fallbackUrl: String?): ImageRequest =
+    ImageRequest.Builder(context)
+        .data(url)
+        .memoryCacheKey("$url#fork-fly")
+        .apply {
+            if (fallbackUrl != null) {
+                memoryCacheKeyExtras(mapOf(CustomPosterFallbackInterceptor.FALLBACK_URL_KEY to fallbackUrl))
+            }
+        }
+        .size(1290, 1935)
+        .precision(Precision.INEXACT)
+        .build()
+
 /** TMDB poster links at their biggest size for the full-width picture (other links stay as they are). */
 private fun sharperPoster(url: String): String? {
     if (!url.contains("image.tmdb.org/t/p/")) return null
@@ -399,6 +417,16 @@ private fun ForkPosterTop(
                         }
                     },
                     onError = { OpenTiming.log("full picture ($phase): tapped poster FAILED: ${DetailsWarmup.errorText(it.result.throwable)}") },
+                )
+                // 1b. The picture the glide flew (same memory copy), so nothing changes when it lands.
+                val fly = remember(posterUrl, data.posterFallbackUrl) {
+                    forkFlyPosterRequest(context, posterUrl, data.posterFallbackUrl)
+                }
+                AsyncImage(
+                    model = fly,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
                 // 2. The same poster at full size, fading over it. The card's copy above was decoded at
                 // card size (about a third of the screen width), which looks pixelated stretched

@@ -400,9 +400,24 @@ private fun ForkPosterTop(
                     },
                     onError = { OpenTiming.log("full picture ($phase): tapped poster FAILED: ${DetailsWarmup.errorText(it.result.throwable)}") },
                 )
-                // 2. The same poster, sharper (TMDB links only), fading over it.
-                val sharp = remember(posterUrl) { sharperPoster(posterUrl) }
-                if (sharp != null) {
+                // 2. The same poster at full size, fading over it. The card's copy above was decoded at
+                // card size (about a third of the screen width), which looks pixelated stretched
+                // across the screen. TMDB links also move up to the bigger w780 file; other links
+                // (BetterPosters) are decoded again from their own file at full size.
+                val sharp = remember(posterUrl, data.posterFallbackUrl) {
+                    val bigger = sharperPoster(posterUrl)
+                    ImageRequest.Builder(context)
+                        .data(bigger ?: posterUrl)
+                        .memoryCacheKey("${bigger ?: posterUrl}#fork-full")
+                        .apply {
+                            if (bigger == null && data.posterFallbackUrl != null) {
+                                memoryCacheKeyExtras(mapOf(CustomPosterFallbackInterceptor.FALLBACK_URL_KEY to data.posterFallbackUrl))
+                            }
+                        }
+                        .precision(Precision.INEXACT)
+                        .build()
+                }
+                run {
                     val sharpAlpha by animateFloatAsState(if (sharpLoaded) 1f else 0f, tween(220), label = "fork_full_picture_sharp")
                     AsyncImage(
                         model = sharp,
@@ -411,7 +426,11 @@ private fun ForkPosterTop(
                         modifier = Modifier.fillMaxSize().graphicsLayer { alpha = sharpAlpha },
                         onSuccess = {
                             sharpLoaded = true
-                            OpenTiming.log("full picture ($phase): sharper copy (w780) from ${it.result.dataSource}")
+                            val image = it.result.image
+                            OpenTiming.log(
+                                "full picture ($phase): full-size copy${if (better) " (BetterPosters)" else " (w780)"} from " +
+                                    "${it.result.dataSource}, ${image.width}x${image.height} px for a ${(maxWidth.value * density).toInt()} px wide screen",
+                            )
                         },
                     )
                 }

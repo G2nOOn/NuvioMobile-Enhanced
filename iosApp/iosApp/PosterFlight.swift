@@ -151,7 +151,6 @@ final class PosterFlightAnimator {
             controlPoint2: glideCurve.1
         ) {
             holder.frame = flight.target
-            if fullPicture { melt.alpha = 1 }
             // The card's photo keeps its own rounded corners as it grows, so the clip grows with
             // them. A smaller clip would show the dark background around the card's corners.
             // (Full picture: the top corners sit under the screen's own rounded corners and the
@@ -176,6 +175,25 @@ final class PosterFlightAnimator {
         }
         fade.startAnimation()
         glide.startAnimation()
+        if fullPicture {
+            // The page draws its first frame about 100 ms after the push; by a third of the glide it
+            // has said what colour its bottom melts into (the "Dominant colour" setting can tint it).
+            // Use that exact colour and fade start, so nothing changes when the poster lands.
+            DispatchQueue.main.asyncAfter(deadline: .now() + openDuration * 0.3) { [weak self] in
+                guard let self, holder.superview != nil else { return }
+                let reported = PosterFlight.shared.pageMelt()
+                self.paintMelt(melt, with: reported)
+                let fadeIn = UIViewPropertyAnimator(duration: self.openDuration * 0.6, curve: .easeOut) {
+                    melt.alpha = 1
+                }
+                fadeIn.startAnimation()
+                if let reported {
+                    self.log("open: bottom melting into the page's own colour rgb(\(Int(reported.red * 255)), \(Int(reported.green * 255)), \(Int(reported.blue * 255))), fade from \(Int(reported.start * 100))%")
+                } else {
+                    self.log("open: page hadn't drawn yet, bottom melting into the default dark (may change when it lands)")
+                }
+            }
+        }
         removeOverlayLater(container)
         attachBackAction(wrapperID: wrapper.id, coordinator: coordinator, attempt: 0)
         return true
@@ -308,17 +326,30 @@ final class PosterFlightAnimator {
         let melt = MeltView(frame: clip.bounds)
         melt.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         melt.isUserInteractionEnabled = false
-        let gradient = melt.layer as! CAGradientLayer
+        paintMelt(melt, with: nil)
+        clip.addSubview(melt)
+        return melt
+    }
+
+    /// Same stops as ForkPosterTop's fade, in the page's colour (or the default dark).
+    private func paintMelt(_ melt: UIView, with reported: PosterFlightMelt?) {
+        guard let gradient = melt.layer as? CAGradientLayer else { return }
+        let color = reported.map {
+            UIColor(red: CGFloat($0.red), green: CGFloat($0.green), blue: CGFloat($0.blue), alpha: 1)
+        } ?? pageBackground
+        let start = reported.map { NSNumber(value: $0.start) } ?? 0.55
+        let mid = reported.map { NSNumber(value: $0.strong) } ?? 0.82
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         gradient.colors = [
             UIColor.black.withAlphaComponent(0.18).cgColor,
             UIColor.clear.cgColor,
             UIColor.clear.cgColor,
-            pageBackground.withAlphaComponent(0.78).cgColor,
-            pageBackground.cgColor,
+            color.withAlphaComponent(0.78).cgColor,
+            color.cgColor,
         ]
-        gradient.locations = [0, 0.12, 0.55, 0.82, 1]
-        clip.addSubview(melt)
-        return melt
+        gradient.locations = [0, 0.12, start, mid, 1]
+        CATransaction.commit()
     }
 
     /// Safety net: never leave the overlay on screen.

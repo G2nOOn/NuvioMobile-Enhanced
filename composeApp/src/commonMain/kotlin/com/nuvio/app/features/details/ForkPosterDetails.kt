@@ -480,7 +480,14 @@ private fun ForkPosterTop(
                     onError = { OpenTiming.log("full picture ($phase): text-free poster FAILED, keeping the tapped one") },
                 )
             }
-            // The bottom melts into the page colour (no hard edge, no corners).
+            // The bottom melts into the page colour (no hard edge, no corners). A BetterPoster has
+            // its title printed low on the picture, so its fade starts lower and stays clear of
+            // the title; with the logo on top (TMDB) the fade starts higher, behind the logo.
+            val meltStart = if (better) 0.86f else 0.55f
+            val meltMid = if (better) 0.95f else 0.82f
+            SideEffect {
+                PosterFlight.reportMelt(gradientColor.red, gradientColor.green, gradientColor.blue, meltStart, meltMid)
+            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -488,8 +495,8 @@ private fun ForkPosterTop(
                         Brush.verticalGradient(
                             0f to Color.Black.copy(alpha = 0.18f),
                             0.12f to Color.Transparent,
-                            0.55f to Color.Transparent,
-                            0.82f to gradientColor.copy(alpha = 0.78f),
+                            meltStart to Color.Transparent,
+                            meltMid to gradientColor.copy(alpha = 0.78f),
                             1f to gradientColor,
                         ),
                     ),

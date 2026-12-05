@@ -34,6 +34,9 @@ class PosterFlightPlan(
     val cardImageUrl: String,
 )
 
+/** How the bottom of the page's full picture melts into the page: its colour and where the fade starts (0-1). */
+class PosterFlightMelt(val red: Double, val green: Double, val blue: Double, val start: Double, val strong: Double)
+
 /** A rectangle in screen points. */
 class PosterFlightRect(val x: Double, val y: Double, val width: Double, val height: Double)
 
@@ -61,6 +64,23 @@ object PosterFlight {
 
     private var pending: PosterFlightPlan? = null
     private var pendingAt: TimeMark? = null
+
+    /** The page's real bottom fade (colour + start), so the flying poster melts into the same colour. */
+    private var melt: PosterFlightMelt? = null
+    private var meltLogged: String? = null
+
+    internal fun reportMelt(red: Float, green: Float, blue: Float, start: Float, strong: Float) {
+        val next = PosterFlightMelt(red.toDouble(), green.toDouble(), blue.toDouble(), start.toDouble(), strong.toDouble())
+        val text = "rgb(${(red * 255).toInt()}, ${(green * 255).toInt()}, ${(blue * 255).toInt()}), fade from ${(start * 100).toInt()}%"
+        if (text != meltLogged) {
+            if (meltLogged != null) log("page: bottom colour is now $text")
+            meltLogged = text
+        }
+        melt = next
+    }
+
+    /** The page's bottom fade, if the page has drawn yet. */
+    fun pageMelt(): PosterFlightMelt? = melt
 
     /** Where the open page's poster card is right now (points), for the glide back. */
     private var pagePoster: PosterFlightRect? = null
@@ -123,6 +143,8 @@ object PosterFlight {
                 )
                 pendingAt = TimeSource.Monotonic.markNow()
                 flyingCardImageUrl = cardImageUrl
+                melt = null // the new page reports its own
+                meltLogged = null
                 log("tap: card at ${w.toInt()}x${h.toInt()} (${(cardPx.left / d).toInt()}, ${(cardPx.top / d).toInt()}), glide planned")
             }
         }

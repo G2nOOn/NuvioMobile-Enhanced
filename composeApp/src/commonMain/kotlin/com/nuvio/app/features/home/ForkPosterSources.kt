@@ -59,10 +59,11 @@ internal object ForkPosterSources {
                 runCatching { SmoothnessPlatform.saveString(SavedLinkKey, result.pattern) }
                 CustomPosterUrlRepository.setPattern(result.pattern)
                 val style = ForkBetterPostersLink.describe(result.style)
-                ForkHome.log("posters: using your BetterPosters style ($style)")
+                val same = result.pattern == BetterPostersPattern
+                ForkHome.log("posters: using your BetterPosters style ($style)${if (same) ", same as plain BetterPosters" else ""}")
                 ForkHome.refreshUi()
                 ForkDiscover.refreshPosters()
-                true to "Using your style: $style"
+                true to if (same) "That look is the same as plain BetterPosters (every option off), so it's using that." else "Using your style: $style"
             }
         }
     }

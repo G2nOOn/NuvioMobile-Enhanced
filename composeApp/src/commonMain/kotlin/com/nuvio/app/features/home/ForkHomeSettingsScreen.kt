@@ -163,7 +163,9 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                         ) {
                             Chip(label = "TMDB", selected = source == ForkPosterSource.Tmdb, onClick = { ForkPosterSources.pick(ForkPosterSource.Tmdb) })
                             Chip(label = "BetterPosters", selected = source == ForkPosterSource.BetterPosters, onClick = { ForkPosterSources.pick(ForkPosterSource.BetterPosters) })
-                            if (yours != null || source == ForkPosterSource.BetterPostersYours) {
+                            // Only when your pasted look differs from plain BetterPosters (with every
+                            // option off at btttr.cc it's the same link, so the chip would do nothing).
+                            if ((yours != null && yours != ForkPosterSources.BetterPostersPattern) || source == ForkPosterSource.BetterPostersYours) {
                                 Chip(
                                     label = "My BetterPosters",
                                     selected = source == ForkPosterSource.BetterPostersYours,

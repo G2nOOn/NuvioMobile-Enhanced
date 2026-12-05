@@ -36,17 +36,32 @@ import com.nuvio.app.core.ui.smooth.SmoothnessMode
 import com.nuvio.app.features.settings.SettingsChipRow
 import com.nuvio.app.features.settings.SettingsGroup
 import com.nuvio.app.features.settings.SettingsGroupDivider
+import com.nuvio.app.features.settings.SettingsNavigationRow
 import com.nuvio.app.features.settings.SettingsSection
 import com.nuvio.app.features.settings.SettingsSwitchRow
 import com.nuvio.app.navigation.LocalUseNativeNavigation
 
+/** Fork: the Enhanced settings pages (Settings > Enhanced, and its subpages). */
+internal object ForkSettingsPages {
+    const val Main = 0
+    const val Rows = 1
+    const val Taste = 2
+    const val Services = 3
+
+    fun title(page: Int): String = when (page) {
+        Rows -> "Rows"
+        Taste -> "Your taste"
+        Services -> "Streaming services"
+        else -> "Enhanced"
+    }
+}
+
 /**
- * Fork: Settings > Enhanced. Only the essentials (trimmed 2 Dec): speed, For You Home and its
- * rows, what shapes the picks, not interested, streaming services and their country.
- * Debug lines: tag "TmdbHome".
+ * Fork: Settings > Enhanced: For You Home (with subpages for its rows, your taste and streaming
+ * services) and Speed & data. Debug lines: tag "TmdbHome".
  */
 @Composable
-internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
+internal fun ForkHomeSettingsScreen(onBack: () -> Unit, page: Int = ForkSettingsPages.Main) {
     val prefs = ForkHomePrefsStore.prefs
     val useNativeNavigation = LocalUseNativeNavigation.current
 
@@ -65,7 +80,7 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                 ) {
                     if (!useNativeNavigation) {
                         Text(
-                            "Enhanced",
+                            ForkSettingsPages.title(page),
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -73,72 +88,8 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                 }
             }
 
-            // ---------------------------------------------------------------- speed
-            item {
-                val reason = SmoothnessMode.deviceReason
-                val autoNote = if (!SmoothnessMode.userEnabled && SmoothnessMode.automatic && reason != null) {
-                    " On now: ${reason.label}."
-                } else {
-                    ""
-                }
-                SettingsSection(title = "SPEED", isTablet = isTablet) {
-                    SettingsGroup(isTablet = isTablet) {
-                        SettingsSwitchRow(
-                            title = "Smoothness mode",
-                            description = "Smoother scrolling: a lighter frosted look instead of the live glass blur. " +
-                                "Also turns on by itself in Low Power Mode or when the phone gets warm.$autoNote",
-                            checked = SmoothnessMode.userEnabled,
-                            isTablet = isTablet,
-                            onCheckedChange = SmoothnessMode::updateUserEnabled,
-                        )
-                        SettingsGroupDivider(isTablet = isTablet)
-                        SettingsSwitchRow(
-                            title = "On mobile data, only essentials",
-                            description = "On mobile data, only loads what you open. On Wi-Fi it also gets the " +
-                                "titles on screen ready, so they open instantly.",
-                            checked = SmoothnessMode.mobileEssentialsOnly,
-                            isTablet = isTablet,
-                            onCheckedChange = SmoothnessMode::updateMobileEssentialsOnly,
-                        )
-                    }
-                }
-            }
-
-            // ---------------------------------------------------------------- home
-            item {
-                SettingsSection(title = "HOME", isTablet = isTablet) {
-                    SettingsGroup(isTablet = isTablet) {
-                        SettingsSwitchRow(
-                            title = "For You Home",
-                            description = "Rows picked from what you watch, plus your streaming services. " +
-                                "Off: your addon rows come back.",
-                            checked = ForkHome.enabled,
-                            isTablet = isTablet,
-                            onCheckedChange = ForkHome::updateEnabled,
-                        )
-                        SettingsGroupDivider(isTablet = isTablet)
-                        val languages = ForkHome.currentLanguages()
-                        SettingsChipRow(
-                            title = "Language rows",
-                            description = "A row of hits for each language you pick.",
-                            isTablet = isTablet,
-                        ) {
-                            ForkLanguages.forEach { language ->
-                                val on = language.code in languages
-                                Chip(
-                                    label = language.name,
-                                    selected = on,
-                                    onClick = {
-                                        val next = if (on) languages - language.code else languages + language.code
-                                        ForkHome.updatePrefs(rebuild = true) { it.copy(languages = next) }
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
+            when (page) {
+                ForkSettingsPages.Rows -> {
             // ---------------------------------------------------------------- rows
             item {
                 SettingsSection(title = "ROWS", isTablet = isTablet) {
@@ -174,6 +125,34 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                 }
             }
 
+            // ---------------------------------------------------------------- language rows
+            item {
+                SettingsSection(title = "LANGUAGE ROWS", isTablet = isTablet) {
+                    SettingsGroup(isTablet = isTablet) {
+                        val languages = ForkHome.currentLanguages()
+                        SettingsChipRow(
+                            title = "Language rows",
+                            description = "A row of hits for each language you pick.",
+                            isTablet = isTablet,
+                        ) {
+                            ForkLanguages.forEach { language ->
+                                val on = language.code in languages
+                                Chip(
+                                    label = language.name,
+                                    selected = on,
+                                    onClick = {
+                                        val next = if (on) languages - language.code else languages + language.code
+                                        ForkHome.updatePrefs(rebuild = true) { it.copy(languages = next) }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+                }
+                ForkSettingsPages.Taste -> {
             // ---------------------------------------------------------------- taste
             item {
                 SettingsSection(title = "SHOWS THAT SHAPE YOUR PICKS", isTablet = isTablet) {
@@ -232,6 +211,8 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                 }
             }
 
+                }
+                ForkSettingsPages.Services -> {
             // ---------------------------------------------------------------- services
             item {
                 SettingsSection(title = "STREAMING SERVICES", isTablet = isTablet) {
@@ -286,6 +267,82 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                             )
                         }
                     }
+                }
+            }
+                }
+                else -> {
+            // ---------------------------------------------------------------- home
+            item {
+                SettingsSection(title = "FOR YOU HOME", isTablet = isTablet) {
+                    SettingsGroup(isTablet = isTablet) {
+                        SettingsSwitchRow(
+                            title = "For You Home",
+                            description = "Rows picked from what you watch, plus your streaming services. " +
+                                "Off: your addon rows come back.",
+                            checked = ForkHome.enabled,
+                            isTablet = isTablet,
+                            onCheckedChange = ForkHome::updateEnabled,
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsNavigationRow(
+                            title = "Rows",
+                            description = "Which rows show, their order, and language rows.",
+                            isTablet = isTablet,
+                            onClick = { ForkHome.openSettings(ForkSettingsPages.Rows) },
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsNavigationRow(
+                            title = "Your taste",
+                            description = "Shows that shape your picks, and titles you're not interested in.",
+                            isTablet = isTablet,
+                            onClick = { ForkHome.openSettings(ForkSettingsPages.Taste) },
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsNavigationRow(
+                            title = "Streaming services",
+                            description = "Which services show, their order, and the country.",
+                            isTablet = isTablet,
+                            onClick = { ForkHome.openSettings(ForkSettingsPages.Services) },
+                        )
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- speed
+            item {
+                val reason = SmoothnessMode.deviceReason
+                val autoNote = if (!SmoothnessMode.userEnabled && SmoothnessMode.automatic && reason != null) {
+                    " On now: ${reason.label}."
+                } else {
+                    ""
+                }
+                SettingsSection(title = "SPEED & DATA", isTablet = isTablet) {
+                    SettingsGroup(isTablet = isTablet) {
+                        SettingsSwitchRow(
+                            title = "Smoothness mode",
+                            description = "Smoother scrolling: a lighter frosted look instead of the live glass blur. " +
+                                "Also turns on by itself in Low Power Mode or when the phone gets warm.$autoNote",
+                            checked = SmoothnessMode.userEnabled,
+                            isTablet = isTablet,
+                            onCheckedChange = SmoothnessMode::updateUserEnabled,
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsSwitchRow(
+                            title = "Save data on mobile data",
+                            description = "Off: everything at full speed and full quality, everywhere. On, and " +
+                                "only on mobile data: titles aren't got ready ahead of time, and the title page's big " +
+                                "picture is the medium size (about 150 KB instead of up to 1.5 MB). Wi-Fi always gets everything.",
+                            checked = SmoothnessMode.mobileEssentialsOnly,
+                            isTablet = isTablet,
+                            onCheckedChange = { on ->
+                                SmoothnessMode.updateMobileEssentialsOnly(on)
+                                ForkHome.log("setting changed: save data on mobile data ${if (on) "ON" else "off"}")
+                            },
+                        )
+                    }
+                }
+            }
+
                 }
             }
         }

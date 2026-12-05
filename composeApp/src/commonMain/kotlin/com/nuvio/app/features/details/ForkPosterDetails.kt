@@ -336,12 +336,16 @@ internal fun forkFlyPosterRequest(context: PlatformContext, url: String, fallbac
         .precision(Precision.INEXACT)
         .build()
 
-/** TMDB poster links at their biggest size for the full-width picture (other links stay as they are). */
+/**
+ * TMDB poster links at their biggest size for the full-width picture (other links stay as they
+ * are). With "Save data on mobile data" on and no Wi-Fi: the medium size (w780) instead.
+ */
 private fun sharperPoster(url: String): String? {
     if (!url.contains("image.tmdb.org/t/p/")) return null
     val size = url.substringAfter("/t/p/").substringBefore('/')
-    if (size == "original" || size.isBlank()) return null
-    return url.replaceFirst("/t/p/$size/", "/t/p/original/")
+    val target = if (SmoothnessMode.savingDataNow) "w780" else "original"
+    if (size == target || size == "original" || size.isBlank()) return null
+    return url.replaceFirst("/t/p/$size/", "/t/p/$target/")
 }
 
 /**
@@ -445,7 +449,7 @@ private fun ForkPosterTop(
                         sharpLoaded = true
                         val image = it.result.image
                         OpenTiming.log(
-                            "full picture ($phase): sharp copy (${if (sharperPoster(posterUrl) != null) "TMDB original" else "same link, full size"}) from " +
+                            "full picture ($phase): sharp copy (${sharperPoster(posterUrl)?.let { if (it.contains("/original/")) "TMDB original" else "TMDB w780, saving mobile data" } ?: "same link, full size"}) from " +
                                 "${it.result.dataSource}, ${image.width}x${image.height} px for a $screenPx px wide screen" +
                                 if (image.width < screenPx * 0.9f) " (SMALLER than the screen, will look soft)" else "",
                         )

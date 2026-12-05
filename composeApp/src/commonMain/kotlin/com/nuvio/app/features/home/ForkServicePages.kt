@@ -84,7 +84,7 @@ internal fun ForkPageContent(
                 ForkServiceGridScreen(title = route.entityName, initial = query, onBack = onBack, onOpenMeta = onOpenMeta)
             }
         }
-        ForkPages.Settings -> ForkHomeSettingsScreen(onBack = onBack)
+        ForkPages.Settings -> ForkHomeSettingsScreen(onBack = onBack, page = route.entityId)
         else -> return false
     }
     return true

@@ -15,7 +15,7 @@ import com.nuvio.app.features.downloads.DownloadNetworkGuard
 object SmoothnessMode {
     private const val UserEnabledKey = "fork_smoothness_mode_enabled"
     private const val AutomaticKey = "fork_smoothness_mode_automatic"
-    private const val MobileEssentialsKey = "fork_mobile_data_essentials_only"
+    private const val MobileEssentialsKey = "fork_save_mobile_data_v2"
 
     var userEnabled: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(UserEnabledKey) ?: false)
         private set
@@ -24,12 +24,18 @@ object SmoothnessMode {
     val automatic: Boolean = SmoothnessPlatform.loadBoolean(AutomaticKey) ?: true
 
     /**
-     * On mobile data, only do what's needed for what you're looking at now; skip the extras that
-     * load things before you need them (Home rows ahead, title ids and backdrops ahead). Wi-Fi
-     * does everything.
+     * "Save data on mobile data" (off by default: everything at full speed and full size). On, and
+     * only while on mobile data: titles aren't got ready ahead of time (only what you open loads),
+     * and the title page's big picture uses TMDB's medium size (about 150 KB) instead of the
+     * original (0.3-1.5 MB). Wi-Fi always gets everything. (New key: the old "only essentials"
+     * switch was on by default; this starts off.)
      */
-    var mobileEssentialsOnly: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(MobileEssentialsKey) ?: true)
+    var mobileEssentialsOnly: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(MobileEssentialsKey) ?: false)
         private set
+
+    /** Saving data right now: the switch is on and the phone isn't on Wi-Fi. */
+    val savingDataNow: Boolean
+        get() = mobileEssentialsOnly && !DownloadNetworkGuard.transportState.value
 
     /**
      * Details page top in poster style (the tapped poster across the full width, Apple TV style,

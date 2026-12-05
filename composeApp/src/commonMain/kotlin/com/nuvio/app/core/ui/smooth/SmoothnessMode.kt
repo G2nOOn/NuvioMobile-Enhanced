@@ -16,13 +16,12 @@ object SmoothnessMode {
     private const val UserEnabledKey = "fork_smoothness_mode_enabled"
     private const val AutomaticKey = "fork_smoothness_mode_automatic"
     private const val MobileEssentialsKey = "fork_mobile_data_essentials_only"
-    private const val PosterDetailsKey = "fork_details_poster_style"
 
     var userEnabled: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(UserEnabledKey) ?: false)
         private set
 
-    var automatic: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(AutomaticKey) ?: true)
-        private set
+    /** Turns on by itself in Low Power Mode, with Reduce Transparency, or when warm (no setting; saved value kept). */
+    val automatic: Boolean = SmoothnessPlatform.loadBoolean(AutomaticKey) ?: true
 
     /**
      * On mobile data, only do what's needed for what you're looking at now; skip the extras that
@@ -33,16 +32,11 @@ object SmoothnessMode {
         private set
 
     /**
-     * Details page top in poster style (poster card on blurred artwork, shown at once from the
-     * catalog's info) instead of the full-width backdrop. Phones only.
+     * Details page top in poster style (the tapped poster across the full width, Apple TV style,
+     * shown at once from the catalog's info) instead of the full-width backdrop. Phones only.
+     * Always on: its setting was removed, so it's not read from saved settings any more.
      */
-    var posterDetails: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(PosterDetailsKey) ?: true)
-        private set
-
-    fun updatePosterDetails(enabled: Boolean) {
-        posterDetails = enabled
-        SmoothnessPlatform.saveBoolean(PosterDetailsKey, enabled)
-    }
+    val posterDetails: Boolean = true
 
     /** True on Wi-Fi, or anywhere when "On mobile data, only essentials" is off. */
     val extrasAllowed: Boolean
@@ -67,11 +61,6 @@ object SmoothnessMode {
     fun updateMobileEssentialsOnly(enabled: Boolean) {
         mobileEssentialsOnly = enabled
         SmoothnessPlatform.saveBoolean(MobileEssentialsKey, enabled)
-    }
-
-    fun updateAutomatic(enabled: Boolean) {
-        automatic = enabled
-        SmoothnessPlatform.saveBoolean(AutomaticKey, enabled)
     }
 }
 

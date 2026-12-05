@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,10 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -143,7 +139,7 @@ internal fun LazyListScope.forkHomeRows(
     }
 }
 
-/** Big outlined rank numbers tucked behind each poster. */
+/** Top 10: normal posters with their titles, and a red "TOP 1" ribbon hanging from each top edge. */
 @Composable
 private fun ForkTop10Row(
     row: ForkHomeRowUi,
@@ -153,13 +149,7 @@ private fun ForkTop10Row(
     onPosterClick: ((MetaPreview) -> Unit)?,
     onPosterLongClick: ((MetaPreview) -> Unit)?,
 ) {
-    val style = rememberPosterCardStyleUiState()
-    val posterHeight = style.heightDp.dp
-    val numberSize = posterHeight * 0.62f
     val entries = remember(row.section.items) { row.section.items.withIndex().toList() }
-    val numberColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
-    val top10Style = ForkTop10Style.Ribbon // the owner's pick; the style setting was removed (2 Dec)
-    val badges = top10Style == ForkTop10Style.Badges
     NuvioShelfSection(
         title = row.section.title,
         entries = entries,
@@ -169,102 +159,44 @@ private fun ForkTop10Row(
         itemSpacing = 6.dp,
         key = { it.value.stableKey() },
     ) { (index, item) ->
-        val number = (index + 1).toString()
-        if (top10Style == ForkTop10Style.Ribbon) {
-            // Ribbon: a normal poster with its title, and a red "TOP 1" ribbon hanging from the
-            // top edge. Top-left, because the watched eye sits top-right.
-            Box {
-                ForkPosterCard(
-                    item = item,
-                    isWatched = forkIsWatched(item, watchedKeys, fullyWatchedSeriesKeys),
-                    onClick = onPosterClick?.let { { it(item) } },
-                    onLongClick = onPosterLongClick?.let { { it(item) } },
-                )
-                Column(
-                    modifier = Modifier
-                        // Hidden while this poster flies to its page, so it isn't in the flying photo.
-                        .graphicsLayer {
-                            val flying = com.nuvio.app.features.details.PosterFlight.flyingCardImageUrl
-                            alpha = if (flying != null && flying == item.poster) 0f else 1f
-                        }
-                        .padding(start = 8.dp)
-                        .width(30.dp)
-                        .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
-                        .background(Color(0xFFE50914))
-                        .padding(top = 3.dp, bottom = 5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        text = "TOP",
-                        fontSize = 8.sp,
-                        lineHeight = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.5.sp,
-                        color = Color.White,
-                    )
-                    Text(
-                        text = number,
-                        fontSize = 16.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = FontWeight.Black,
-                        color = Color.White,
-                    )
-                }
-            }
-            return@NuvioShelfSection
-        }
-        if (badges) {
-            // Badges: a normal poster with its title, and a small rank badge in the corner.
-            Box {
-                ForkPosterCard(
-                    item = item,
-                    isWatched = forkIsWatched(item, watchedKeys, fullyWatchedSeriesKeys),
-                    onClick = onPosterClick?.let { { it(item) } },
-                    onLongClick = onPosterLongClick?.let { { it(item) } },
-                )
-                Box(
-                    modifier = Modifier
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp),
-                ) {
-                    Text(
-                        text = "#$number",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Black,
-                        color = Color.White,
-                    )
-                }
-            }
-            return@NuvioShelfSection
-        }
-        // Numbers: big outlined rank beside the poster, Netflix style. No title under the poster,
-        // so the number never runs into it.
-        val numberWidth = if (number.length > 1) numberSize * 0.98f else numberSize * 0.56f
-        Box(contentAlignment = Alignment.BottomStart) {
-            Text(
-                text = number,
-                style = TextStyle(
-                    fontSize = numberSize.value.sp,
-                    lineHeight = numberSize.value.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-4).sp,
-                    drawStyle = Stroke(width = 5f, join = StrokeJoin.Round),
-                ),
-                color = numberColor,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.offset(y = numberSize * 0.12f),
-            )
+        // Top-left, because the watched eye sits top-right.
+        Box {
             ForkPosterCard(
                 item = item,
-                modifier = Modifier.padding(start = numberWidth * 0.78f),
-                showLabels = false,
                 isWatched = forkIsWatched(item, watchedKeys, fullyWatchedSeriesKeys),
                 onClick = onPosterClick?.let { { it(item) } },
                 onLongClick = onPosterLongClick?.let { { it(item) } },
             )
+            Column(
+                modifier = Modifier
+                    // Hidden while this poster flies to its page, so it isn't in the flying photo.
+                    .graphicsLayer {
+                        val flying = com.nuvio.app.features.details.PosterFlight.flyingCardImageUrl
+                        alpha = if (flying != null && flying == item.poster) 0f else 1f
+                    }
+                    .padding(start = 8.dp)
+                    .width(30.dp)
+                    .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
+                    .background(Color(0xFFE50914))
+                    .padding(top = 3.dp, bottom = 5.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    text = "TOP",
+                    fontSize = 8.sp,
+                    lineHeight = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp,
+                    color = Color.White,
+                )
+                Text(
+                    text = (index + 1).toString(),
+                    fontSize = 16.sp,
+                    lineHeight = 17.sp,
+                    fontWeight = FontWeight.Black,
+                    color = Color.White,
+                )
+            }
         }
     }
 }
@@ -373,10 +305,9 @@ internal fun ForkPosterCard(
     isWatched: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
-    showLabels: Boolean = true,
 ) {
     val style = rememberPosterCardStyleUiState()
-    val labels = showLabels && !style.hideLabelsEnabled
+    val labels = !style.hideLabelsEnabled
     DetailsIdWarmupEffect(item)
     NuvioPosterCard(
         title = item.name,

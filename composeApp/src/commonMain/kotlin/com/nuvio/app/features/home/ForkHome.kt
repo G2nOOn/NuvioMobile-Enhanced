@@ -219,9 +219,7 @@ internal object ForkHome {
         if (a.hiddenRows != b.hiddenRows) add("hidden rows ${b.hiddenRows.joinToString().ifEmpty { "none" }}")
         if (a.seedsOff != b.seedsOff) add("not shaping picks ${b.seedsOff.size} titles")
         if (a.blocked != b.blocked) add("not interested ${b.blocked.values.distinct().joinToString().ifEmpty { "none" }}")
-        if (a.blockedGenres != b.blockedGenres) add("hidden genres ${b.blockedGenres.joinToString().ifEmpty { "none" }}")
         if (a.languages != b.languages) add("languages ${b.languages?.joinToString() ?: "auto"}")
-        if (a.refreshMinutes != b.refreshMinutes) add("refresh every ${b.refreshMinutes} min")
         if (a.serviceOrder != b.serviceOrder) add("service order changed")
         if (a.hiddenServices != b.hiddenServices) add("hidden services ${b.hiddenServices.size}")
         if (a.serviceRegion != b.serviceRegion) add("streaming country ${b.serviceRegion ?: "Auto"}")
@@ -742,8 +740,8 @@ internal object ForkHome {
             val longest = results.maxOfOrNull { it.first.size } ?: 0
             for (i in 0 until longest) results.forEach { (titles, _) -> titles.getOrNull(i)?.let { add(it) } }
         }
-        val blocked = ForkHomePrefsStore.prefs.let { prefs -> prefs.blocked.keys to prefs.blockedGenreIds() }
-        val visible = mixed.filter { it.visible(blocked.first, blocked.second) }.map { it.toMeta(heroImages = false) }
+        val blocked = ForkHomePrefsStore.prefs.blocked.keys
+        val visible = mixed.filter { it.visible(blocked) }.map { it.toMeta(heroImages = false) }
         val more = results.any { (_, pages) -> page < pages }
         log(
             "${if (query.streamingOn.isEmpty() && !query.originals) "discover" else "service ${query.providerId}/${query.region}"} " +
@@ -782,22 +780,6 @@ internal object ForkHome {
             }
         }.awaitAll()
         if (counts.any { it == null }) null else counts.sumOf { it ?: 0 }
-    }
-
-    /** People for Discover's "Cast & crew" filter. Debug: "discover person search: ...". */
-    suspend fun searchPeople(name: String): List<ForkPersonHit> {
-        val apiKey = TmdbSettingsRepository.effectiveApiKey().takeIf(String::isNotBlank) ?: return emptyList()
-        val url = buildTmdbUrl("search/person", apiKey, mapOf("query" to name, "include_adult" to "false"))
-        val hits = limit.withPermit {
-            runCatching {
-                val text = httpGetText(url)
-                kotlinx.coroutines.withContext(Dispatchers.Default) { json.decodeFromString<TmdbNamedList>(text).results }
-            }
-                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
-                .getOrNull()
-        }.orEmpty()
-        log("discover person search '$name': ${hits.take(6).joinToString { "${it.name} (${it.department ?: "?"})" }.ifEmpty { "none" }}")
-        return hits.take(6).map { ForkPersonHit(it.id, it.name, it.department) }
     }
 
     /** TMDB's id for a Discover theme (a keyword) or studio (a company), by its name. */
@@ -1011,15 +993,14 @@ internal object ForkHome {
         runCatching { SmoothnessPlatform.saveString(SnapshotKey, json.encodeToString(ForkHomeSnapshot.serializer(), value)) }
     }
 
-    private fun ForkHomeTitle.visible(blockedIds: Set<String>, blockedGenres: Set<Int>): Boolean =
-        "tmdb:$tmdbId" !in blockedIds && (imdbId == null || imdbId !in blockedIds) &&
-            genreIds.none { it in blockedGenres }
+    /** Not marked "Not interested". */
+    private fun ForkHomeTitle.visible(blockedIds: Set<String>): Boolean =
+        "tmdb:$tmdbId" !in blockedIds && (imdbId == null || imdbId !in blockedIds)
 
-    /** The saved Home with your choices applied: order, hidden rows, not interested, genres, services. */
+    /** The saved Home with your choices applied: order, hidden rows, not interested, services. */
     private fun ForkHomeSnapshot.toUi(loading: Boolean): ForkHomeUi {
         val prefs = ForkHomePrefsStore.prefs
         val blockedIds = prefs.blocked.keys
-        val blockedGenres = prefs.blockedGenreIds()
         val ordered = if (prefs.autoOrder) {
             rows
         } else {
@@ -1042,22 +1023,22 @@ internal object ForkHome {
                         }
                     return@mapNotNull if (services.isEmpty()) null else row.copy(services = services)
                 }
-                val titles = row.titles.filter { it.visible(blockedIds, blockedGenres) }
+                val titles = row.titles.filter { it.visible(blockedIds) }
                 val minimum = if (row.style == ForkHomeRowStyle.NewEpisodes) 1 else 4
                 if (titles.size < minimum) null else row.copy(titles = if (row.style == ForkHomeRowStyle.Top10) titles.take(10) else titles)
             }
-        val removedTitles = rows.sumOf { row -> row.titles.count { !it.visible(blockedIds, blockedGenres) } }
+        val removedTitles = rows.sumOf { row -> row.titles.count { !it.visible(blockedIds) } }
         if (rows.isNotEmpty()) {
             log(
                 "showing ${uiRows.size}/${rows.size} rows (${if (prefs.autoOrder) "taste order" else "your order"}): " +
                     uiRows.joinToString { it.key } +
-                    (if (removedTitles > 0) "; $removedTitles titles hidden (not interested/genres)" else "") +
+                    (if (removedTitles > 0) "; $removedTitles titles hidden (not interested)" else "") +
                     (if (prefs.hiddenRows.isNotEmpty()) "; rows off: ${prefs.hiddenRows.joinToString()}" else ""),
             )
         }
         return ForkHomeUi(
             loading = loading,
-            hero = hero.filter { it.visible(blockedIds, blockedGenres) }.map { it.toMeta(heroImages = true) },
+            hero = hero.filter { it.visible(blockedIds) }.map { it.toMeta(heroImages = true) },
             rows = uiRows.map { row ->
                 val items = row.titles.map { it.toMeta(heroImages = false) }
                 val seeAll = row.seedId != null && row.seedType != null
@@ -1171,26 +1152,12 @@ internal data class ForkServiceQuery(
     val providers: List<Int>? = null,
     /** Off (default): only English and your languages, unless a language is picked. */
     val anyLanguage: Boolean = false,
-    // ---- Discover's in-depth filters (all optional; older saved queries just lack them)
-    /** Genres to leave out (ForkFilterGenre keys). */
-    val excludeGenres: List<String> = emptyList(),
-    /** Minutes (an episode's, for series). */
-    val runtimeMin: Int? = null,
-    val runtimeMax: Int? = null,
+    // ---- Discover's extra filters (all optional; older saved queries just lack them, and the
+    // ones removed from the sheet on 2 Dec are ignored when an old saved query is read)
     /** Countries the title comes from (ISO codes): any of them. */
     val countries: List<String> = emptyList(),
-    /** US age ratings (movies only): any of them. */
-    val certifications: List<String> = emptyList(),
-    /** How a movie was released (TMDB release types 1-6, movies only). */
-    val releaseTypes: List<Int> = emptyList(),
-    /** Series status (TMDB 0-5, series only). */
-    val tvStatus: List<Int> = emptyList(),
-    /** Series kind (TMDB 0-6, series only). */
-    val tvTypes: List<Int> = emptyList(),
     /** Themes and studios (ForkDiscoverTheme keys), looked up on TMDB once and saved. */
     val themes: List<String> = emptyList(),
-    /** Cast or crew (movies only). */
-    val people: List<ForkPerson> = emptyList(),
     /** Hides titles you've watched (done on the phone, not by TMDB). */
     val hideWatched: Boolean = false,
 ) {
@@ -1205,19 +1172,13 @@ internal data class ForkServiceQuery(
             (if (minVotes != null) 1 else 0) +
             (if (language != null) 1 else 0) +
             (providers?.size ?: 0) +
-            excludeGenres.size + (if (runtimeMin != null || runtimeMax != null) 1 else 0) +
-            countries.size + certifications.size + releaseTypes.size + tvStatus.size + tvTypes.size +
-            themes.size + people.size + (if (hideWatched) 1 else 0)
+            countries.size + themes.size + (if (hideWatched) 1 else 0)
 
-    /** Set filters that only TMDB's movie side understands (series are then left out). */
-    val movieOnly: Boolean
-        get() = certifications.isNotEmpty() || releaseTypes.isNotEmpty() || people.isNotEmpty() || sort == "revenue"
+    /** Sorted by box office, which only TMDB's movie side has (series are then left out). */
+    val movieOnly: Boolean get() = sort == "revenue"
 
-    /** A country or person is picked, so "your languages" (the default) is not applied. */
-    val languageDefaultOff: Boolean get() = countries.isNotEmpty() || people.isNotEmpty()
-
-    /** Set filters that only the series side understands (movies are then left out). */
-    val seriesOnly: Boolean get() = tvStatus.isNotEmpty() || tvTypes.isNotEmpty()
+    /** A country is picked, so "your languages" (the default) is not applied. */
+    val languageDefaultOff: Boolean get() = countries.isNotEmpty()
 
     val hasRating: Boolean get() = (minRating ?: 0.0) > 0.0 || (maxRating ?: 10.0) < 10.0
 
@@ -1225,7 +1186,6 @@ internal data class ForkServiceQuery(
     fun params(type: String): Map<String, String>? {
         val isTv = type == "series"
         if (isTv && movieOnly) return null
-        if (!isTv && seriesOnly) return null
         val p = linkedMapOf<String, String>()
         if (originals) {
             val network = ForkServiceNetworks[providerId] ?: return null
@@ -1316,23 +1276,7 @@ internal data class ForkServiceQuery(
         if (until != null) p["$dateField.lte"] = until
         val votes = minVotes ?: autoVotes
         if (votes > 0) p["vote_count.gte"] = votes.toString()
-        if (excludeGenres.isNotEmpty()) {
-            val ids = excludeGenres.mapNotNull { key -> ForkFilterGenres.firstOrNull { it.key == key }?.let { if (isTv) it.series else it.movie } }
-                .flatMap { it.split("|") }
-                .distinct()
-            if (ids.isNotEmpty()) p["without_genres"] = ids.joinToString(",")
-        }
-        runtimeMin?.let { p["with_runtime.gte"] = it.toString() }
-        runtimeMax?.let { p["with_runtime.lte"] = it.toString() }
         if (countries.isNotEmpty()) p["with_origin_country"] = countries.joinToString("|")
-        if (certifications.isNotEmpty()) {
-            p["certification_country"] = "US"
-            p["certification"] = certifications.joinToString("|")
-        }
-        if (releaseTypes.isNotEmpty()) p["with_release_type"] = releaseTypes.joinToString("|")
-        if (tvStatus.isNotEmpty()) p["with_status"] = tvStatus.joinToString("|")
-        if (tvTypes.isNotEmpty()) p["with_type"] = tvTypes.joinToString("|")
-        if (people.isNotEmpty()) p["with_people"] = people.joinToString("|") { it.id.toString() }
         if (themes.isNotEmpty()) {
             val picked = themes.mapNotNull { key -> ForkDiscoverThemes.firstOrNull { it.key == key } }
             val keywords = picked.filter { !it.studio }.mapNotNull { ForkDiscoverThemeIds.idOf(it) }
@@ -1341,16 +1285,6 @@ internal data class ForkServiceQuery(
             if (studios.isNotEmpty()) p["with_companies"] = studios.joinToString("|")
         }
         return p
-    }
-
-    /** Ready for the Filters sheet: a row's genre becomes chips. */
-    fun forSheet(): ForkServiceQuery {
-        val preset = genre?.let { key -> ForkServiceGenres.firstOrNull { it.key == key } } ?: return this
-        return copy(
-            genre = null,
-            genres = (genres + (ForkRowGenreToFilters[preset.key] ?: emptyList())).distinct(),
-            language = language ?: preset.language,
-        )
     }
 }
 
@@ -1361,15 +1295,7 @@ internal data class TmdbNamedList(val results: List<TmdbNamed> = emptyList())
 internal data class TmdbNamed(
     val id: Int,
     val name: String = "",
-    @SerialName("known_for_department") val department: String? = null,
 )
-
-/** A search result in Discover's "Cast & crew" filter. */
-internal data class ForkPersonHit(val id: Int, val name: String, val department: String?)
-
-/** A person picked in Discover's "Cast & crew" filter. */
-@Serializable
-internal data class ForkPerson(val id: Int, val name: String)
 
 private fun todayIso(): String = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
 

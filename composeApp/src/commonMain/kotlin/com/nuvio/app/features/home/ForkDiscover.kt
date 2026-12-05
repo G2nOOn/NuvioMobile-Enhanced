@@ -118,32 +118,9 @@ internal val ForkDiscoverThemes = listOf(
     ForkDiscoverTheme("yrf", "Yash Raj Films", "Yash Raj Films", studio = true),
 )
 
-internal val ForkRuntimes = listOf<Triple<String, Int?, Int?>>(
-    Triple("Under 30 min", null, 30),
-    Triple("30 – 60 min", 30, 60),
-    Triple("Under 90 min", null, 90),
-    Triple("90 min – 2 h", 90, 120),
-    Triple("2 – 2½ h", 120, 150),
-    Triple("Over 2½ h", 150, null),
-)
-
 internal val ForkCountries = listOf(
     "US" to "USA", "IN" to "India", "GB" to "UK", "KR" to "Korea", "JP" to "Japan",
     "ES" to "Spain", "FR" to "France", "CA" to "Canada", "AU" to "Australia",
-)
-
-internal val ForkCertifications = listOf("G", "PG", "PG-13", "R", "NC-17", "NR")
-
-internal val ForkReleaseTypes = listOf(
-    3 to "In cinemas", 2 to "Limited cinemas", 4 to "Digital", 5 to "DVD / Blu-ray", 6 to "On TV", 1 to "Premiere",
-)
-
-internal val ForkTvStatuses = listOf(
-    0 to "Still running", 3 to "Ended", 4 to "Cancelled", 2 to "In production", 1 to "Planned", 5 to "Pilot",
-)
-
-internal val ForkTvTypes = listOf(
-    4 to "Scripted", 2 to "Miniseries", 0 to "Documentary", 3 to "Reality", 5 to "Talk show", 1 to "News", 6 to "Video",
 )
 
 /** TMDB ids for the themes and studios, looked up by name once and saved. */
@@ -470,25 +447,14 @@ private fun ActiveFilterPills(query: ForkServiceQuery, onChanged: (ForkServiceQu
     val q = query
     val pills = buildList<Pair<String, ForkServiceQuery>> {
         q.genres.forEach { key -> add((ForkFilterGenres.firstOrNull { it.key == key }?.label ?: key) to q.copy(genres = q.genres - key)) }
-        q.excludeGenres.forEach { key -> add("No ${ForkFilterGenres.firstOrNull { it.key == key }?.label ?: key}" to q.copy(excludeGenres = q.excludeGenres - key)) }
         if (q.yearFrom != null || q.yearTo != null) add(yearLabel(q.yearFrom, q.yearTo) to q.copy(yearFrom = null, yearTo = null))
         if (q.includeUpcoming) add("Incl. upcoming" to q.copy(includeUpcoming = false))
         if (q.hasRating) add(ratingLabel(q.minRating ?: 0.0, q.maxRating ?: 10.0) to q.copy(minRating = null, maxRating = null))
         q.minVotes?.let { add("${shortCount(it)}+ ratings" to q.copy(minVotes = null)) }
         q.language?.let { add(forkLanguageName(it) to q.copy(language = null)) }
         if (q.anyLanguage) add("Any language" to q.copy(anyLanguage = false))
-        if (q.runtimeMin != null || q.runtimeMax != null) {
-            val label = ForkRuntimes.firstOrNull { it.second == q.runtimeMin && it.third == q.runtimeMax }?.first
-                ?: "${q.runtimeMin ?: 0}–${q.runtimeMax ?: "…"} min"
-            add(label to q.copy(runtimeMin = null, runtimeMax = null))
-        }
         q.countries.forEach { c -> add((ForkCountries.firstOrNull { it.first == c }?.second ?: c) to q.copy(countries = q.countries - c)) }
         q.themes.forEach { t -> add((ForkDiscoverThemes.firstOrNull { it.key == t }?.label ?: t) to q.copy(themes = q.themes - t)) }
-        q.people.forEach { p -> add(p.name to q.copy(people = q.people - p)) }
-        q.certifications.forEach { c -> add("Rated $c" to q.copy(certifications = q.certifications - c)) }
-        q.releaseTypes.forEach { r -> add((ForkReleaseTypes.firstOrNull { it.first == r }?.second ?: "$r") to q.copy(releaseTypes = q.releaseTypes - r)) }
-        q.tvStatus.forEach { s -> add((ForkTvStatuses.firstOrNull { it.first == s }?.second ?: "$s") to q.copy(tvStatus = q.tvStatus - s)) }
-        q.tvTypes.forEach { t -> add((ForkTvTypes.firstOrNull { it.first == t }?.second ?: "$t") to q.copy(tvTypes = q.tvTypes - t)) }
         if (q.hideWatched) add("Hide watched" to q.copy(hideWatched = false))
     }
     Box(modifier = Modifier.fillMaxWidth().animateContentSize(tween(260, easing = EaseOutCubic))) {

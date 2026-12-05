@@ -22,19 +22,15 @@ internal data class ForkHomePrefs(
     val seedsOff: Set<String> = emptySet(),
     /** "Not interested": id ("tmdb:123" or "tt123") to name. Hidden everywhere on Home. */
     val blocked: Map<String, String> = emptyMap(),
-    val blockedGenres: Set<String> = emptySet(),
     /** Language rows. null = your second audio language. */
     val languages: List<String>? = null,
-    val refreshMinutes: Int = 30,
     val serviceOrder: List<Int> = emptyList(),
     val hiddenServices: Set<Int> = emptySet(),
-    val serviceRegions: Map<Int, String> = emptyMap(), // no longer used (one country for all now)
     /** Country for every streaming service. null = Auto (each service's biggest country). */
     val serviceRegion: String? = null,
     val servicePageOrder: List<String> = emptyList(),
     val servicePageHidden: Set<String> = emptySet(),
     val posterDefaultsApplied: Boolean = false,
-    val top10Style: String = ForkTop10Style.Ribbon,
 )
 
 internal object ForkHomePrefsStore {
@@ -96,28 +92,6 @@ internal fun ForkHomePrefs.effectiveSlotOrder(): List<String> {
     return (order.filter { it in all } + all.filter { it !in order }).distinct()
 }
 
-// -------------------------------------------------------------------- genres to hide
-
-internal data class ForkGenreGroup(val key: String, val label: String, val ids: Set<Int>)
-
-internal val ForkGenreGroups = listOf(
-    ForkGenreGroup("horror", "Horror", setOf(27)),
-    ForkGenreGroup("anime", "Animation and anime", setOf(16)),
-    ForkGenreGroup("reality", "Reality", setOf(10764)),
-    ForkGenreGroup("kids", "Kids", setOf(10762)),
-    ForkGenreGroup("family", "Family", setOf(10751)),
-    ForkGenreGroup("romance", "Romance", setOf(10749)),
-    ForkGenreGroup("documentary", "Documentary", setOf(99)),
-    ForkGenreGroup("talk", "Talk and news", setOf(10767, 10763)),
-    ForkGenreGroup("soap", "Soap", setOf(10766)),
-    ForkGenreGroup("war", "War", setOf(10752, 10768)),
-    ForkGenreGroup("western", "Western", setOf(37)),
-    ForkGenreGroup("music", "Music", setOf(10402)),
-)
-
-/** "Hide these genres" was removed from settings (2 Dec); nothing is hidden by genre any more. */
-@Suppress("UnusedReceiverParameter")
-internal fun ForkHomePrefs.blockedGenreIds(): Set<Int> = emptySet()
 
 // -------------------------------------------------------------------- languages
 
@@ -200,12 +174,6 @@ internal val ForkServiceNetworks = mapOf(
     386 to 3353, 387 to 3353, // Peacock
 )
 
-internal val ForkRegions = listOf(
-    "US" to "United States", "GB" to "United Kingdom", "IN" to "India", "AU" to "Australia",
-    "CA" to "Canada", "IE" to "Ireland", "NZ" to "New Zealand", "SG" to "Singapore",
-    "MY" to "Malaysia", "AE" to "UAE", "DE" to "Germany", "FR" to "France",
-)
-
 // -------------------------------------------------------------------- Filters sheet
 
 /** Genres in the Filters sheet. Movies and series use different TMDB ids; null = none for that type. */
@@ -233,29 +201,6 @@ internal val ForkFilterGenres = listOf(
     ForkFilterGenre("war", "War", "10752", "10768"),
     ForkFilterGenre("western", "Western", "37", "37"),
 )
-
-/** A service page row's genre, as Filters sheet chips. */
-internal val ForkRowGenreToFilters = mapOf(
-    "comedy" to listOf("comedy"),
-    "crime" to listOf("crime"),
-    "drama" to listOf("drama"),
-    "scifi" to listOf("scifi", "fantasy"),
-    "action" to listOf("action", "adventure"),
-    "thriller" to listOf("thriller", "mystery"),
-    "anime" to listOf("animation"),
-    "family" to listOf("family"),
-    "documentary" to listOf("documentary"),
-    "reality" to listOf("reality"),
-    "romance" to listOf("romance"),
-    "horror" to listOf("horror"),
-)
-
-/** How the Top 10 row looks. */
-internal object ForkTop10Style {
-    const val Ribbon = "ribbon" // a small red "TOP 1" ribbon hanging from the poster's top edge (the owner's pick)
-    const val Numbers = "numbers" // big outlined numbers beside the posters, no titles under them
-    const val Badges = "badges" // a small rank badge on each poster, titles under them
-}
 
 // -------------------------------------------------------------------- streaming services
 

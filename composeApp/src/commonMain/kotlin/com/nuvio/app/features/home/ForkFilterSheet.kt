@@ -146,9 +146,7 @@ private fun ForkServiceQuery.genreAvailable(genre: ForkFilterGenre): Boolean = w
 internal fun ForkServiceQuery.cleared(): ForkServiceQuery = copy(
     genre = null, genres = emptyList(), language = null, minRating = null, maxRating = null,
     minVotes = null, yearFrom = null, yearTo = null, includeUpcoming = false, anyLanguage = false,
-    excludeGenres = emptyList(), runtimeMin = null, runtimeMax = null, countries = emptyList(),
-    certifications = emptyList(), releaseTypes = emptyList(), tvStatus = emptyList(), tvTypes = emptyList(),
-    themes = emptyList(), people = emptyList(), hideWatched = false,
+    countries = emptyList(), themes = emptyList(), hideWatched = false,
 )
 
 internal fun fmtThousands(n: Int): String {
@@ -819,15 +817,8 @@ internal fun ForkServiceQuery.describe(): String = listOfNotNull(
     language?.let { "language $it" },
     "originals".takeIf { originals },
     if (language == null && !anyLanguage) "your languages" else if (anyLanguage) "any language" else null,
-    excludeGenres.takeIf { it.isNotEmpty() }?.let { "not ${it.joinToString("|")}" },
-    if (runtimeMin != null || runtimeMax != null) "runtime ${runtimeMin ?: 0}-${runtimeMax ?: "…"} min" else null,
     countries.takeIf { it.isNotEmpty() }?.let { "from ${it.joinToString("|")}" },
-    certifications.takeIf { it.isNotEmpty() }?.let { "rated ${it.joinToString("|")}" },
-    releaseTypes.takeIf { it.isNotEmpty() }?.let { "release ${it.joinToString("|")}" },
-    tvStatus.takeIf { it.isNotEmpty() }?.let { "status ${it.joinToString("|")}" },
-    tvTypes.takeIf { it.isNotEmpty() }?.let { "kind ${it.joinToString("|")}" },
     themes.takeIf { it.isNotEmpty() }?.let { "themes ${it.joinToString("|")}" },
-    people.takeIf { it.isNotEmpty() }?.let { "people ${it.joinToString("|") { p -> p.name }}" },
     "hide watched".takeIf { hideWatched },
     if (streamingOn.isEmpty() && !originals) "all of TMDB" else "on ${streamingOn.joinToString("|")} ($region)",
 ).joinToString(", ")

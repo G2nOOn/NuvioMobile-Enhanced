@@ -25,11 +25,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -137,90 +132,6 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                                         val next = if (on) languages - language.code else languages + language.code
                                         ForkHome.updatePrefs(rebuild = true) { it.copy(languages = next) }
                                     },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---------------------------------------------------------------- posters
-            item {
-                // Uses the app's own "Custom poster source" (Settings > Poster Card Style), so the
-                // choice applies everywhere: For You Home, service pages, Discover and Luqman's screens.
-                val pattern by com.nuvio.app.core.poster.CustomPosterUrlRepository.pattern.collectAsState()
-                val source = ForkPosterSources.of(pattern)
-                val yours = remember(pattern) { ForkPosterSources.savedYours() }
-                var link by remember { mutableStateOf("") }
-                var message by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
-                SettingsSection(title = "POSTERS", isTablet = isTablet) {
-                    SettingsGroup(isTablet = isTablet) {
-                        SettingsChipRow(
-                            title = "Poster style",
-                            description = "TMDB: the normal posters. BetterPosters: cleaner, nicer posters " +
-                                "(btttr.cc). If one can't load, the normal poster shows instead.",
-                            isTablet = isTablet,
-                        ) {
-                            Chip(label = "TMDB", selected = source == ForkPosterSource.Tmdb, onClick = { ForkPosterSources.pick(ForkPosterSource.Tmdb) })
-                            Chip(label = "BetterPosters", selected = source == ForkPosterSource.BetterPosters, onClick = { ForkPosterSources.pick(ForkPosterSource.BetterPosters) })
-                            // Only when your pasted look differs from plain BetterPosters (with every
-                            // option off at btttr.cc it's the same link, so the chip would do nothing).
-                            if ((yours != null && yours != ForkPosterSources.BetterPostersPattern) || source == ForkPosterSource.BetterPostersYours) {
-                                Chip(
-                                    label = "My BetterPosters",
-                                    selected = source == ForkPosterSource.BetterPostersYours,
-                                    onClick = { ForkPosterSources.pick(ForkPosterSource.BetterPostersYours) },
-                                )
-                            }
-                            if (source == ForkPosterSource.Custom) Chip(label = "Your own link", selected = true, onClick = {})
-                        }
-                        SettingsChipRow(
-                            title = "Title page picture",
-                            description = "The big picture at the top when you open a title, with BetterPosters on. " +
-                                "BetterPosters: the same poster, full size, its title stays. TMDB: TMDB's own " +
-                                "poster at its biggest size, then the logo. Try both and keep the sharper one.",
-                            isTablet = isTablet,
-                        ) {
-                            Chip(label = "BetterPosters", selected = !ForkTitlePicture.useTmdb, onClick = { ForkTitlePicture.update(false) })
-                            Chip(label = "TMDB", selected = ForkTitlePicture.useTmdb, onClick = { ForkTitlePicture.update(true) })
-                        }
-                        if (source == ForkPosterSource.BetterPostersYours) {
-                            HintText("Your style: " + ForkBetterPostersLink.describe(ForkBetterPostersLink.styleOf(pattern)))
-                        }
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                "Your own BetterPosters look",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                "Pick what you like at btttr.cc/configure, tap Copy Manifest URL, and paste it here.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            androidx.compose.material3.OutlinedTextField(
-                                value = link,
-                                onValueChange = { link = it; message = null },
-                                modifier = Modifier.fillMaxWidth(),
-                                placeholder = { Text("https://btttr.cc/…/manifest.json", style = MaterialTheme.typography.bodySmall) },
-                                textStyle = MaterialTheme.typography.bodySmall,
-                                singleLine = true,
-                            )
-                            androidx.compose.material3.Button(
-                                onClick = {
-                                    message = ForkPosterSources.useLink(link)
-                                    if (message?.first == true) link = ""
-                                },
-                                enabled = link.isNotBlank(),
-                            ) { Text("Use this look") }
-                            message?.let { (ok, text) ->
-                                Text(
-                                    if (ok) "✓ $text" else text,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                 )
                             }
                         }

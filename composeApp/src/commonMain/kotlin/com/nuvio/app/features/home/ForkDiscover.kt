@@ -237,13 +237,6 @@ internal object ForkDiscover {
         fetch(query, debounce = true)
     }
 
-    /** The poster style changed: reload what's shown so the posters match. */
-    fun refreshPosters() {
-        if (!started) return
-        ForkHome.log("discover: poster style changed, reloading")
-        fetch(_state.value.query, debounce = false)
-    }
-
     fun retry() {
         ForkHome.log("discover: retry")
         fetch(_state.value.query, debounce = false)

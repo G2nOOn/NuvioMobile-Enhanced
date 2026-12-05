@@ -89,40 +89,6 @@ object TmdbMetadataService {
             }
         }
 
-    // Fork: the poster without any text on it (TMDB marks those with no language), for the
-    // full-picture title page. "" = looked up, none found.
-    private val textlessCache = linkedMapOf<String, String>()
-    private val textlessMutex = Mutex()
-
-    /** Cached answer, if already looked up: null = not looked up yet, "" = none. */
-    fun cachedTextlessPoster(id: String, type: String): String? {
-        val mediaType = TmdbService.normalizeMediaType(type)
-        return synchronized(enrichmentCacheLock) { textlessCache["$mediaType:$id"] }
-    }
-
-    suspend fun fetchTextlessPoster(id: String, type: String): String? =
-        withContext(Dispatchers.Default) {
-            val mediaType = TmdbService.normalizeMediaType(type)
-            if (mediaType != "movie" && mediaType != "tv") return@withContext null
-            val key = "$mediaType:$id"
-            cachedTextlessPoster(id, type)?.let { return@withContext it.ifBlank { null } }
-            textlessMutex.withLock {
-                cachedTextlessPoster(id, type)?.let { return@withLock it.ifBlank { null } }
-                val tmdbId = TmdbService.ensureTmdbId(id, mediaType) ?: return@withLock null
-                val images = fetch<TmdbImagesResponse>(
-                    endpoint = "$mediaType/$tmdbId/images",
-                    query = mapOf("include_image_language" to "null"),
-                ) ?: return@withLock null
-                val path = images.posters.firstOrNull { it.iso6391 == null && !it.filePath.isNullOrBlank() }?.filePath
-                val url = buildImageUrl(path, "original").orEmpty()
-                synchronized(enrichmentCacheLock) {
-                    textlessCache[key] = url
-                    if (textlessCache.size > 200) textlessCache.remove(textlessCache.keys.first())
-                }
-                url.ifBlank { null }
-            }
-        }
-
     suspend fun fetchPersonDetail(
         personId: Int,
         preferCrewCredits: Boolean? = null,

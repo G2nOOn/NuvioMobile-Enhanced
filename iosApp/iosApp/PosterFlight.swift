@@ -337,8 +337,8 @@ final class PosterFlightAnimator {
         let color = reported.map {
             UIColor(red: CGFloat($0.red), green: CGFloat($0.green), blue: CGFloat($0.blue), alpha: 1)
         } ?? pageBackground
-        let start = reported.map { NSNumber(value: $0.start) } ?? 0.55
-        let mid = reported.map { NSNumber(value: $0.strong) } ?? 0.82
+        let start = reported.map { NSNumber(value: $0.start) } ?? 0.86
+        let mid = reported.map { NSNumber(value: $0.strong) } ?? 0.95
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gradient.colors = [

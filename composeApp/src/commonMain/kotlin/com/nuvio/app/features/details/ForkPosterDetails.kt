@@ -70,8 +70,8 @@ import kotlin.time.TimeSource
 /**
  * Fork: Vyse-style details page top for phones ("Poster style details page", on by default).
  *
- * Apple TV style: the whole poster fills the width from the top, its bottom blending into the
- * page, with the logo and genres on it (see ForkPosterTop). It's built from what the catalog card already showed, so the
+ * Apple TV style: the whole poster you tapped fills the width from the top, its bottom blending
+ * into the page, with the genres on it. It keeps its own title; nothing switches (see ForkPosterTop). It's built from what the catalog card already showed, so the
  * loading page shows the finished top at once (no spinner), with grey blocks where the rest of
  * the page will go. When the details arrive the real page draws the same top from the same
  * catalog info, so the top doesn't move or change; only the parts below fill in.
@@ -289,19 +289,13 @@ private fun sharperPoster(url: String): String? {
     return url.replaceFirst("/t/p/$size/", "/t/p/original/")
 }
 
-/** BetterPosters (btttr.cc): the artwork plus the show's logo near the bottom. */
-private fun isBetterPoster(url: String?): Boolean = url?.contains("btttr.cc") == true
-
-/** Titles whose textless picture + logo already showed, so the next copy of the page starts that way. */
-private val textlessShown = HashSet<String>()
-
 /**
- * The Apple TV-style top (option 1): the whole poster, uncropped, across the full width from the
- * very top, its bottom blending into the page colour. The tapped poster glides up into it
- * (PosterFlight.swift). Then, once TMDB's poster without text and the logo are both loaded, the
- * picture dissolves to the text-free one while the logo fades in at the bottom: the printed title
- * gives way to the logo in nearly the same spot (BetterPosters print it there too).
- * No logo or no text-free poster: the tapped poster stays, with its own title and no logo.
+ * The Apple TV-style top (option 1, "Option A"): exactly the poster you tapped, uncropped, across
+ * the full width from the very top, its bottom melting into the page colour. The tapped poster
+ * glides up into it (PosterFlight.swift). Nothing switches afterwards: the poster keeps its own
+ * title wherever it's printed (top, middle or bottom), so there's no second picture, no logo on
+ * top and no late title change. Only a sharper copy of the same poster fades in over the card's
+ * small copy (TMDB's original file, decoded at screen size).
  */
 @Composable
 private fun ForkPosterTop(
@@ -317,73 +311,7 @@ private fun ForkPosterTop(
     val density = LocalDensity.current.density
     val key = "${data.type}:${data.id}"
     val posterUrl = data.posterUrl
-    // BetterPosters card, and the title page set to show TMDB's picture instead (Settings > Enhanced).
-    val tmdbInstead = isBetterPoster(posterUrl) && com.nuvio.app.features.home.ForkTitlePicture.useTmdb
-    val better = isBetterPoster(posterUrl) && !tmdbInstead
-    LaunchedEffect(key) {
-        if (isBetterPoster(posterUrl) && phase == "loading page") {
-            OpenTiming.log(
-                "full picture ($phase): BetterPosters card; title page picture set to " +
-                    if (tmdbInstead) {
-                        if (data.posterFallbackUrl != null) "TMDB: its poster at the biggest size, then the text-free one + logo"
-                        else "TMDB, but NO TMDB poster known: the BetterPoster at full size, then the text-free one + logo if found"
-                    } else {
-                        "BetterPosters"
-                    },
-            )
-        }
-    }
-
-    // TMDB's text-free poster (looked up once per title, cached).
-    var textlessUrl by remember(key) {
-        mutableStateOf(com.nuvio.app.features.tmdb.TmdbMetadataService.cachedTextlessPoster(data.id, data.type)?.ifBlank { null })
-    }
-    LaunchedEffect(key) {
-        if (better) {
-            if (phase == "loading page") {
-                OpenTiming.log("full picture: BetterPosters keeps its own title (it grows with the picture), no logo on top, no swap")
-            }
-            return@LaunchedEffect
-        }
-        // Already looked up (found or not): nothing to do, and nothing new to log.
-        if (com.nuvio.app.features.tmdb.TmdbMetadataService.cachedTextlessPoster(data.id, data.type) != null || data.id.isBlank()) {
-            return@LaunchedEffect
-        }
-        val mark = TimeSource.Monotonic.markNow()
-        val found = try {
-            com.nuvio.app.features.tmdb.TmdbMetadataService.fetchTextlessPoster(data.id, data.type)
-        } catch (cancelled: kotlinx.coroutines.CancellationException) {
-            // The loading page made way for the page; the page carries on (the answer is cached).
-            throw cancelled
-        } catch (error: Throwable) {
-            OpenTiming.log("full picture ($phase): text-free poster lookup FAILED: ${error.message}")
-            null
-        }
-        textlessUrl = found
-        OpenTiming.log(
-            "full picture ($phase): text-free poster ${if (found != null) "found" else "NOT found (keeping the tapped poster)"} " +
-                "after ${mark.elapsedNow().inWholeMilliseconds} ms",
-        )
-    }
-    var textlessLoaded by remember(key, textlessUrl) { mutableStateOf(false) }
-    var logoLoaded by remember(key, data.logoUrl) { mutableStateOf(false) }
     var sharpLoaded by remember(key, posterUrl) { mutableStateOf(false) }
-    val alreadyShown = key in textlessShown
-    val swap = !better && textlessUrl != null && textlessLoaded && logoLoaded
-    val swapAlpha by animateFloatAsState(
-        targetValue = if (swap) 1f else 0f,
-        animationSpec = tween(if (alreadyShown) 0 else 420),
-        label = "fork_full_picture_swap",
-    )
-    LaunchedEffect(swap) {
-        if (swap) {
-            textlessShown += key
-            OpenTiming.log(
-                "full picture ($phase): ${if (alreadyShown) "text-free picture + logo shown at once (seen before)" else "dissolving to the text-free picture, logo fading in"}" +
-                    (if (tmdbInstead) " (TMDB picture instead of BetterPosters)" else ""),
-            )
-        }
-    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -424,18 +352,17 @@ private fun ForkPosterTop(
                     onSuccess = { state ->
                         onBackdropLoaded?.invoke(state.painter, null)
                         if (phase == "loading page" || state.result.dataSource != coil3.decode.DataSource.MEMORY_CACHE) {
-                            OpenTiming.log("full picture ($phase): tapped poster from ${state.result.dataSource}${if (better) " (BetterPosters)" else ""}")
+                            OpenTiming.log("full picture ($phase): tapped poster from ${state.result.dataSource}, keeps its own title (no swap, no logo)")
                         }
                     },
                     onError = { OpenTiming.log("full picture ($phase): tapped poster FAILED: ${DetailsWarmup.errorText(it.result.throwable)}") },
                 )
                 // 2. The same poster at full size, fading over it. The card's copy above was decoded at
                 // card size (about a third of the screen width), which looks pixelated stretched
-                // across the screen. TMDB links also move up to the original (biggest) file; other links
-                // (BetterPosters) are decoded again from their own file at full size.
-                val sharp = remember(posterUrl, data.posterFallbackUrl, tmdbInstead) {
-                    val tmdbPoster = data.posterFallbackUrl?.takeIf { tmdbInstead }
-                    val bigger = tmdbPoster?.let { sharperPoster(it) ?: it } ?: sharperPoster(posterUrl)
+                // across the screen. TMDB links move up to the original (biggest) file; other links
+                // are decoded again from their own file at full size.
+                val sharp = remember(posterUrl, data.posterFallbackUrl) {
+                    val bigger = sharperPoster(posterUrl)
                     ImageRequest.Builder(context)
                         .data(bigger ?: posterUrl)
                         .memoryCacheKey("${bigger ?: posterUrl}#fork-full")
@@ -447,44 +374,28 @@ private fun ForkPosterTop(
                         .precision(Precision.INEXACT)
                         .build()
                 }
-                run {
-                    val sharpAlpha by animateFloatAsState(if (sharpLoaded) 1f else 0f, tween(220), label = "fork_full_picture_sharp")
-                    AsyncImage(
-                        model = sharp,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize().graphicsLayer { alpha = sharpAlpha },
-                        onSuccess = {
-                            sharpLoaded = true
-                            val image = it.result.image
-                            OpenTiming.log(
-                                "full picture ($phase): full-size copy${if (better) " (BetterPosters)" else if (tmdbInstead) " (TMDB instead of BetterPosters)" else " (TMDB original)"} from " +
-                                    "${it.result.dataSource}, ${image.width}x${image.height} px for a $screenPx px wide screen",
-                            )
-                        },
-                    )
-                }
-            }
-            // 3. TMDB's text-free poster, shown once the logo is ready too.
-            val textless = textlessUrl
-            if (textless != null && !better) {
+                val sharpAlpha by animateFloatAsState(if (sharpLoaded) 1f else 0f, tween(220), label = "fork_full_picture_sharp")
                 AsyncImage(
-                    model = textless,
+                    model = sharp,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = swapAlpha },
+                    modifier = Modifier.fillMaxSize().graphicsLayer { alpha = sharpAlpha },
                     onSuccess = {
-                        textlessLoaded = true
-                        OpenTiming.log("full picture ($phase): text-free poster from ${it.result.dataSource}")
+                        sharpLoaded = true
+                        val image = it.result.image
+                        OpenTiming.log(
+                            "full picture ($phase): sharp copy (${if (sharperPoster(posterUrl) != null) "TMDB original" else "same link, full size"}) from " +
+                                "${it.result.dataSource}, ${image.width}x${image.height} px for a $screenPx px wide screen" +
+                                if (image.width < screenPx * 0.9f) " (SMALLER than the screen, will look soft)" else "",
+                        )
                     },
-                    onError = { OpenTiming.log("full picture ($phase): text-free poster FAILED, keeping the tapped one") },
+                    onError = { OpenTiming.log("full picture ($phase): sharp copy FAILED (${DetailsWarmup.errorText(it.result.throwable)}), keeping the card's copy") },
                 )
             }
-            // The bottom melts into the page colour (no hard edge, no corners). A BetterPoster has
-            // its title printed low on the picture, so its fade starts lower and stays clear of
-            // the title; with the logo on top (TMDB) the fade starts higher, behind the logo.
-            val meltStart = if (better) 0.86f else 0.55f
-            val meltMid = if (better) 0.95f else 0.82f
+            // The bottom melts into the page colour (no hard edge, no corners). It starts low, so a
+            // title printed near the bottom of the poster stays clear.
+            val meltStart = 0.86f
+            val meltMid = 0.95f
             SideEffect {
                 PosterFlight.reportMelt(gradientColor.red, gradientColor.green, gradientColor.blue, meltStart, meltMid)
             }
@@ -501,58 +412,26 @@ private fun ForkPosterTop(
                         ),
                     ),
             )
-            // Logo and genres sit on the bottom of the picture.
-            Column(
+            // Genres sit on the very bottom of the picture.
+            val genresAlpha by animateFloatAsState(
+                targetValue = if (data.genres.isEmpty()) 0f else 1f,
+                animationSpec = tween(260),
+                label = "fork_poster_top_genres",
+            )
+            Text(
+                text = data.genres.take(3).joinToString(" • "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(start = 24.dp, end = 24.dp, bottom = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.78f)
-                        .height(86.dp),
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    val logoUrl = data.logoUrl
-                    if (logoUrl != null && !better) {
-                        AsyncImage(
-                            model = logoUrl,
-                            contentDescription = data.name,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.BottomCenter,
-                            modifier = Modifier.fillMaxSize().graphicsLayer { alpha = swapAlpha },
-                            onSuccess = {
-                                logoLoaded = true
-                                OpenTiming.log("full picture ($phase): logo from ${it.result.dataSource}")
-                            },
-                            onError = { OpenTiming.log("full picture ($phase): logo FAILED, keeping the tapped poster's own title") },
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(10.dp))
-                val genresAlpha by animateFloatAsState(
-                    targetValue = if (data.genres.isEmpty()) 0f else 1f,
-                    animationSpec = tween(260),
-                    label = "fork_poster_top_genres",
-                )
-                Text(
-                    text = data.genres.take(3).joinToString(" • "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(20.dp)
-                        .graphicsLayer { alpha = genresAlpha },
-                )
-            }
+                    .padding(start = 24.dp, end = 24.dp, bottom = 14.dp)
+                    .height(20.dp)
+                    .graphicsLayer { alpha = genresAlpha },
+            )
         }
-    }
-    LaunchedEffect(key, data.logoUrl) {
-        if (data.logoUrl == null && !better && phase == "page") OpenTiming.log("full picture (page): this title has no logo, the tapped poster keeps its own title")
     }
 }
 

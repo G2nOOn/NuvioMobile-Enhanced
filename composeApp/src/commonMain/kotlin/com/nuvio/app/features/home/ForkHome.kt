@@ -178,6 +178,28 @@ internal object ForkHome {
     val allServices: List<ForkHomeService>
         get() = snapshot.rows.firstOrNull { it.style == ForkHomeRowStyle.Services }?.services.orEmpty()
 
+    /**
+     * BetterPosters (btttr.cc) was tried in Settings > Enhanced and removed: its pictures are only
+     * 500 px wide. It worked by filling the app's "Custom poster source" link, so if that link is
+     * still a btttr.cc one, clear it (once) so every screen is back on the normal posters.
+     */
+    fun clearBetterPostersOnce() {
+        val key = "fork_better_posters_removed_v1"
+        if (runCatching { com.nuvio.app.core.ui.smooth.SmoothnessPlatform.loadString(key) }.getOrNull() == "done") return
+        val repo = com.nuvio.app.core.poster.CustomPosterUrlRepository
+        repo.ensureLoaded()
+        val pattern = repo.pattern.value
+        if (pattern.contains("btttr.cc")) {
+            repo.clearPattern()
+            log("posters: BetterPosters removed, custom poster link ($pattern) cleared, back to the normal posters")
+        }
+        runCatching {
+            com.nuvio.app.core.ui.smooth.SmoothnessPlatform.saveString(key, "done")
+            com.nuvio.app.core.ui.smooth.SmoothnessPlatform.saveString("fork_better_posters_pattern_v1", "")
+            com.nuvio.app.core.ui.smooth.SmoothnessPlatform.saveString("fork_title_picture_v1", "")
+        }
+    }
+
     /** Re-applies your choices (hidden rows, order, not interested...) without downloading anything. */
     fun refreshUi() {
         _state.value = snapshot.toUi(loading = _state.value.loading)
@@ -721,23 +743,13 @@ internal object ForkHome {
             for (i in 0 until longest) results.forEach { (titles, _) -> titles.getOrNull(i)?.let { add(it) } }
         }
         val blocked = ForkHomePrefsStore.prefs.let { prefs -> prefs.blocked.keys to prefs.blockedGenreIds() }
-        // Discover (all of TMDB) follows the Search poster setting; service pages follow Home.
-        val posterScreen = if (query.streamingOn.isEmpty() && !query.originals) {
-            com.nuvio.app.core.poster.CustomPosterScreen.SEARCH
-        } else {
-            com.nuvio.app.core.poster.CustomPosterScreen.HOME
-        }
-        val visible = ForkPosterSources.apply(
-            mixed.filter { it.visible(blocked.first, blocked.second) }.map { it.toMeta(heroImages = false) },
-            posterScreen,
-        )
+        val visible = mixed.filter { it.visible(blocked.first, blocked.second) }.map { it.toMeta(heroImages = false) }
         val more = results.any { (_, pages) -> page < pages }
         log(
             "${if (query.streamingOn.isEmpty() && !query.originals) "discover" else "service ${query.providerId}/${query.region}"} " +
                 "[${query.describe()}]" +
                 " page $page: ${visible.size} titles${if (mixed.size != visible.size) " (${mixed.size - visible.size} hidden)" else ""}" +
-                (if (more) ", more" else ", end") +
-                (if (page == 1) "; posters: ${ForkPosterSources.describe(posterScreen)}" else ""),
+                (if (more) ", more" else ", end"),
         )
         visible to more
     }
@@ -1040,18 +1052,14 @@ internal object ForkHome {
                 "showing ${uiRows.size}/${rows.size} rows (${if (prefs.autoOrder) "taste order" else "your order"}): " +
                     uiRows.joinToString { it.key } +
                     (if (removedTitles > 0) "; $removedTitles titles hidden (not interested/genres)" else "") +
-                    (if (prefs.hiddenRows.isNotEmpty()) "; rows off: ${prefs.hiddenRows.joinToString()}" else "") +
-                    "; posters: ${ForkPosterSources.describe(com.nuvio.app.core.poster.CustomPosterScreen.HOME)}",
+                    (if (prefs.hiddenRows.isNotEmpty()) "; rows off: ${prefs.hiddenRows.joinToString()}" else ""),
             )
         }
         return ForkHomeUi(
             loading = loading,
             hero = hero.filter { it.visible(blockedIds, blockedGenres) }.map { it.toMeta(heroImages = true) },
             rows = uiRows.map { row ->
-                val items = ForkPosterSources.apply(
-                    row.titles.map { it.toMeta(heroImages = false) },
-                    com.nuvio.app.core.poster.CustomPosterScreen.HOME,
-                )
+                val items = row.titles.map { it.toMeta(heroImages = false) }
                 val seeAll = row.seedId != null && row.seedType != null
                 ForkHomeRowUi(
                     key = row.key,

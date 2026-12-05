@@ -347,8 +347,14 @@ private fun ForkPosterTop(
     val context = LocalPlatformContext.current
     val density = LocalDensity.current.density
     val key = "${data.type}:${data.id}"
-    val posterUrl = data.posterUrl
+    // No poster for this title (rare): the backdrop fills the picture instead of an empty box.
+    val posterUrl = data.posterUrl ?: data.backdropUrl
     var sharpLoaded by remember(key, posterUrl) { mutableStateOf(false) }
+    LaunchedEffect(key) {
+        if (data.posterUrl == null && phase == "loading page") {
+            OpenTiming.log("full picture: no poster for this title, ${if (data.backdropUrl != null) "using the backdrop" else "and no backdrop either (empty)"}")
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier

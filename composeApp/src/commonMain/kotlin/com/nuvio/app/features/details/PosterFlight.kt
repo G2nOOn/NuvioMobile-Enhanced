@@ -13,6 +13,7 @@ import com.nuvio.app.core.ui.platformPhysicalTopInset
 import com.nuvio.app.core.ui.smooth.SmoothnessMode
 import com.nuvio.app.navigation.LocalUseNativeNavigation
 import kotlin.time.TimeMark
+import kotlinx.coroutines.launch
 import kotlin.time.TimeSource
 
 /**
@@ -63,6 +64,7 @@ object PosterFlight {
     private const val Tag = "PosterFlight"
 
     private var pending: PosterFlightPlan? = null
+    private val ribbonScope = kotlinx.coroutines.MainScope()
     private var pendingAt: TimeMark? = null
 
     /** The page's real bottom fade (colour + start), so the flying poster melts into the same colour. */
@@ -147,6 +149,16 @@ object PosterFlight {
                 flyingCardImageUrl = cardImageUrl
                 melt = null // the new page reports its own
                 meltLogged = null
+                DetailsWarmup.prefetchSharpPoster()
+                // If the page never opens (the title couldn't be found), show the ribbon again.
+                ribbonScope.launch {
+                    kotlinx.coroutines.delay(3_000)
+                    if (flyingCardImageUrl == cardImageUrl && pending != null) {
+                        flyingCardImageUrl = null
+                        pending = null
+                        log("tap: the page didn't open, glide cancelled")
+                    }
+                }
                 log("tap: card at ${w.toInt()}x${h.toInt()} (${(cardPx.left / d).toInt()}, ${(cardPx.top / d).toInt()}), glide planned")
             }
         }

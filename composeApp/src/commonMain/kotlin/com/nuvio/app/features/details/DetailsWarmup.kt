@@ -156,11 +156,19 @@ internal object DetailsWarmup {
         if (poster != null && context != null && SmoothnessMode.posterDetails) {
             runCatching {
                 SingletonImageLoader.get(context).enqueue(forkPosterRequest(context, poster.first, poster.second))
-                // The full picture's sharp copy (TMDB original) too, so it's often ready by the time
-                // the poster lands instead of sharpening a moment later.
-                SingletonImageLoader.get(context).enqueue(forkSharpPosterRequest(context, poster.first, poster.second))
             }
         }
+    }
+
+    /**
+     * Fork: the full picture's sharp copy (TMDB original), started when a poster glide is planned,
+     * so it's often ready by the time the poster lands. Only for poster-shaped cards: a landscape
+     * card (Continue watching) would download a big backdrop file nothing shows.
+     */
+    internal fun prefetchSharpPoster() {
+        val poster = tappedPoster ?: return
+        val context = imageContext ?: return
+        runCatching { SingletonImageLoader.get(context).enqueue(forkSharpPosterRequest(context, poster.first, poster.second)) }
     }
 
     /** When the poster-style loading page was last on screen (for the lower sections' fade-in). */

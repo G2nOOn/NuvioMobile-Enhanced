@@ -73,13 +73,17 @@ final class PosterFlightAnimator {
             log("open: card is off screen, normal slide")
             return false
         }
-        // Wait two frames so the card's TOP ribbon (hidden on tap) is gone from the photo.
+        // Wait two frames so the card's TOP ribbon (hidden on tap) is gone from the photo. The
+        // floating back button hides for those frames too: when the card sits under it (top-left),
+        // it was photographed with the card and grew huge with the poster.
+        let bar = Self.hideNavigationBar()
         let wrapper = RouteWrapper(route: route)
         let asked = CACurrentMediaTime()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { [weak self, weak coordinator] in
             guard let self, let coordinator else { return }
             let waited = Int((CACurrentMediaTime() - asked) * 1000)
-            if !self.startOpen(wrapper: wrapper, flight: flight, window: window, coordinator: coordinator, waitedMs: waited) {
+            if !self.startOpen(wrapper: wrapper, flight: flight, window: window, coordinator: coordinator, waitedMs: waited, bar: bar) {
+                bar?.alpha = 1
                 PosterFlight.shared.clearFlyingCard()
                 PosterFlight.shared.hidePagePoster(hidden: false)
                 coordinator.path.append(wrapper)
@@ -93,7 +97,8 @@ final class PosterFlightAnimator {
         flight: Flight,
         window: UIWindow,
         coordinator: TabNavigationCoordinator,
-        waitedMs: Int
+        waitedMs: Int,
+        bar: UINavigationBar?
     ) -> Bool {
         guard overlay == nil else {
             log("open: a glide is already running, normal slide")
@@ -134,8 +139,10 @@ final class PosterFlightAnimator {
         withTransaction(transaction) {
             coordinator.path.append(wrapper)
         }
+        // The new page's back button shows again (it's photographed nowhere).
+        bar?.alpha = 1
         flights[wrapper.id] = flight
-        log("open: waited \(waitedMs) ms for the card's ribbon to hide; page pushed without the slide, poster gliding from \(Self.describe(flight.card)) to \(Self.describe(flight.target))")
+        log("open: waited \(waitedMs) ms for the card's ribbon\(bar != nil ? " and the back button" : "") to hide; page pushed without the slide, poster gliding from \(Self.describe(flight.card)) to \(Self.describe(flight.target))")
         let landingCorner = max(flight.targetCorner, flight.cardCorner * flight.target.width / max(flight.card.width, 1))
         log("open: corners card \(Int(flight.cardCorner)) -> flying \(Int(landingCorner)) (page poster \(Int(flight.targetCorner))), no shadow, \(Int(openDuration * 1000)) ms" + (fullPicture ? ", full picture: growing to the full width, bottom melting into the page" : ""))
 
@@ -246,9 +253,43 @@ final class PosterFlightAnimator {
             coordinator.pop()
             return
         }
+        // The back button sits on top of the full picture: hide it for two frames so it isn't
+        // photographed (it would shrink into the card with the poster), then glide.
+        let bar = Self.hideNavigationBar()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { [weak self, weak coordinator] in
+            guard let self, let coordinator else {
+                bar?.alpha = 1
+                return
+            }
+            self.glideBack(wrapperID: wrapperID, flight: flight, from: from, window: window, coordinator: coordinator, bar: bar)
+        }
+    }
+
+    private func glideBack(
+        wrapperID: UUID,
+        flight: Flight,
+        from: CGRect,
+        window: UIWindow,
+        coordinator: TabNavigationCoordinator,
+        bar: UINavigationBar?
+    ) {
+        guard coordinator.path.last?.id == wrapperID else {
+            bar?.alpha = 1
+            log("back: this page closed while waiting, nothing to do")
+            flights[wrapperID] = nil
+            return
+        }
+        guard overlay == nil else {
+            bar?.alpha = 1
+            log("back: a glide is already running, normal back")
+            flights[wrapperID] = nil
+            coordinator.pop()
+            return
+        }
         guard let pageShot = window.snapshotView(afterScreenUpdates: false),
               let posterShot = window.resizableSnapshotView(from: from, afterScreenUpdates: false, withCapInsets: .zero)
         else {
+            bar?.alpha = 1
             log("back: couldn't photograph the screen, normal back")
             coordinator.pop()
             return
@@ -268,8 +309,9 @@ final class PosterFlightAnimator {
         withTransaction(transaction) {
             coordinator.pop()
         }
+        bar?.alpha = 1 // the page underneath shows its own back button again
         flights[wrapperID] = nil
-        log("back: page closed without the slide, poster gliding back to \(Self.describe(flight.card))")
+        log("back: page closed without the slide\(bar != nil ? " (back button kept out of the photo)" : ""), poster gliding back to \(Self.describe(flight.card))")
 
         let started = CACurrentMediaTime()
         let fade = UIViewPropertyAnimator(duration: backDuration * 0.6, curve: .easeOut) {
@@ -352,6 +394,13 @@ final class PosterFlightAnimator {
         CATransaction.commit()
     }
 
+    /// Hides the visible navigation bar (the floating back button) until the caller shows it again.
+    private static func hideNavigationBar() -> UINavigationBar? {
+        guard let bar = visibleNavigationController()?.navigationBar, !bar.isHidden else { return nil }
+        bar.alpha = 0
+        return bar
+    }
+
     /// Safety net: never leave the overlay on screen.
     private func removeOverlayLater(_ container: UIView) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -359,6 +408,7 @@ final class PosterFlightAnimator {
             PosterFlight.shared.hidePagePoster(hidden: false)
             PosterFlight.shared.hideCard(imageUrl: nil)
             PosterFlight.shared.clearFlyingCard()
+            Self.visibleNavigationController()?.navigationBar.alpha = 1
             container.removeFromSuperview()
             if self?.overlay === container { self?.overlay = nil }
             self?.log("safety: removed a glide overlay that was still on screen")

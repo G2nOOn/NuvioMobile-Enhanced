@@ -365,6 +365,7 @@ private fun ForkPosterTop(
             .onSizeChanged { onHeightChanged(it.height) },
     ) {
         val pictureHeight = maxWidth * 1.5f
+        val screenPx = (maxWidth.value * density).toInt()
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -429,7 +430,7 @@ private fun ForkPosterTop(
                             val image = it.result.image
                             OpenTiming.log(
                                 "full picture ($phase): full-size copy${if (better) " (BetterPosters)" else " (w780)"} from " +
-                                    "${it.result.dataSource}, ${image.width}x${image.height} px for a ${(maxWidth.value * density).toInt()} px wide screen",
+                                    "${it.result.dataSource}, ${image.width}x${image.height} px for a $screenPx px wide screen",
                             )
                         },
                     )

@@ -1173,8 +1173,14 @@ fun MetaDetailsScreen(
                         url = backdropUrl,
                         enabled = dominantColorEnabled,
                     )
+                    // Fork: start on the colour the poster top / loading page already shows, not black.
+                    val forkKnownColor = remember(meta.type, meta.id) {
+                        if (dominantColorEnabled) forkKnownPageColor(meta.type, meta.id, colorScheme.background) else null
+                    }
                     val dominantBackdropTargetColor = if (dominantColorEnabled && extractedDominantColor != null) {
                         dominantBackdropBlendColor(extractedDominantColor, colorScheme.background)
+                    } else if (dominantColorEnabled && forkKnownColor != null) {
+                        forkKnownColor
                     } else {
                         colorScheme.background
                     }

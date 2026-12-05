@@ -156,6 +156,9 @@ internal object DetailsWarmup {
         if (poster != null && context != null && SmoothnessMode.posterDetails) {
             runCatching {
                 SingletonImageLoader.get(context).enqueue(forkPosterRequest(context, poster.first, poster.second))
+                // The full picture's sharp copy (TMDB original) too, so it's often ready by the time
+                // the poster lands instead of sharpening a moment later.
+                SingletonImageLoader.get(context).enqueue(forkSharpPosterRequest(context, poster.first, poster.second))
             }
         }
     }

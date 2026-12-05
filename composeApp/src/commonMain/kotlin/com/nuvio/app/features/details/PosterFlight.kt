@@ -72,12 +72,14 @@ object PosterFlight {
     internal fun reportMelt(red: Float, green: Float, blue: Float, start: Float, strong: Float) {
         val next = PosterFlightMelt(red.toDouble(), green.toDouble(), blue.toDouble(), start.toDouble(), strong.toDouble())
         val text = "rgb(${(red * 255).toInt()}, ${(green * 255).toInt()}, ${(blue * 255).toInt()}), fade from ${(start * 100).toInt()}%"
-        if (text != meltLogged) {
-            if (meltLogged != null) log("page: bottom colour is now $text")
-            meltLogged = text
-        }
+        // Logged once per opening (it used to log every frame while the page colour faded).
+        if (meltLogged == null) log("page: bottom colour $text")
+        meltLogged = text
         melt = next
     }
+
+    /** The page's bottom colour right now, for the landing log line. */
+    fun pageMeltText(): String = meltLogged ?: "not drawn yet"
 
     /** The page's bottom fade, if the page has drawn yet. */
     fun pageMelt(): PosterFlightMelt? = melt

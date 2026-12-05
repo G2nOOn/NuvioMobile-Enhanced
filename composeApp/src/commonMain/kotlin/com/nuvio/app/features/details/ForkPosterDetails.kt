@@ -165,6 +165,43 @@ internal fun DetailsLoadingPage(type: String, id: String): Boolean {
     return true
 }
 
+/**
+ * Fork: the colour the poster-style top already shows for this title ("Dominant colour" setting),
+ * so the details page starts on it. Without this the page's own colour starts at the theme
+ * background (black) and fades into the tint over about half a second right after the poster
+ * lands, which looked like the page "filling in". Null when the colour isn't known yet.
+ */
+internal fun forkKnownPageColor(type: String, id: String, background: Color): Color? {
+    val data = posterTopData(type, id, meta = null)
+    val url = data?.backdropUrl ?: data?.posterUrl
+    val dominant = url?.let { com.nuvio.app.core.ui.ArtworkDominantColorCache.get(it) }
+    val color = when {
+        dominant == null -> null
+        dominant == Color.Transparent -> background // no tint for this picture
+        else -> background.blendWith(dominant, 0.42f)
+    }
+    OpenTiming.log(
+        if (color != null) "page colour: starts on the poster top's colour (no fade in from black)"
+        else "page colour: not known yet${if (url == null) " (no catalog picture)" else ""}, it fades in once worked out",
+    )
+    return color
+}
+
+/** The full-size copy of the tapped poster for the full picture (TMDB's original file), also prefetched on tap. */
+internal fun forkSharpPosterRequest(context: PlatformContext, posterUrl: String, fallbackUrl: String?): ImageRequest {
+    val bigger = sharperPoster(posterUrl)
+    return ImageRequest.Builder(context)
+        .data(bigger ?: posterUrl)
+        .memoryCacheKey("${bigger ?: posterUrl}#fork-full")
+        .apply {
+            if (bigger == null && fallbackUrl != null) {
+                memoryCacheKeyExtras(mapOf(CustomPosterFallbackInterceptor.FALLBACK_URL_KEY to fallbackUrl))
+            }
+        }
+        .precision(Precision.INEXACT)
+        .build()
+}
+
 /** The page colour: the same "Dominant colour" blend the details page uses, or the theme background. */
 @Composable
 private fun rememberPosterPageColor(url: String?): Color {
@@ -362,17 +399,7 @@ private fun ForkPosterTop(
                 // across the screen. TMDB links move up to the original (biggest) file; other links
                 // are decoded again from their own file at full size.
                 val sharp = remember(posterUrl, data.posterFallbackUrl) {
-                    val bigger = sharperPoster(posterUrl)
-                    ImageRequest.Builder(context)
-                        .data(bigger ?: posterUrl)
-                        .memoryCacheKey("${bigger ?: posterUrl}#fork-full")
-                        .apply {
-                            if (bigger == null && data.posterFallbackUrl != null) {
-                                memoryCacheKeyExtras(mapOf(CustomPosterFallbackInterceptor.FALLBACK_URL_KEY to data.posterFallbackUrl))
-                            }
-                        }
-                        .precision(Precision.INEXACT)
-                        .build()
+                    forkSharpPosterRequest(context, posterUrl, data.posterFallbackUrl)
                 }
                 val sharpAlpha by animateFloatAsState(if (sharpLoaded) 1f else 0f, tween(220), label = "fork_full_picture_sharp")
                 AsyncImage(

@@ -170,7 +170,7 @@ final class PosterFlightAnimator {
                 container.removeFromSuperview()
                 if self?.overlay === container { self?.overlay = nil }
                 let ms = Int((CACurrentMediaTime() - started) * 1000)
-                self?.log("open: poster landed, glide finished after \(ms) ms")
+                self?.log("open: poster landed, glide finished after \(ms) ms; page bottom colour now \(PosterFlight.shared.pageMeltText())")
             })
         }
         fade.startAnimation()

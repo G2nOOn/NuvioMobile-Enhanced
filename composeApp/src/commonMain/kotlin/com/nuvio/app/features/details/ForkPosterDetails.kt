@@ -324,6 +324,10 @@ private fun ForkPosterTop(
         mutableStateOf(com.nuvio.app.features.tmdb.TmdbMetadataService.cachedTextlessPoster(data.id, data.type)?.ifBlank { null })
     }
     LaunchedEffect(key) {
+        if (better) {
+            OpenTiming.log("full picture ($phase): BetterPosters: keeping its own title (it grows with the picture), no second logo, no swap")
+            return@LaunchedEffect
+        }
         if (textlessUrl != null || data.id.isBlank()) return@LaunchedEffect
         val mark = TimeSource.Monotonic.markNow()
         val found = runCatching {
@@ -339,7 +343,7 @@ private fun ForkPosterTop(
     var logoLoaded by remember(key, data.logoUrl) { mutableStateOf(false) }
     var sharpLoaded by remember(key, posterUrl) { mutableStateOf(false) }
     val alreadyShown = key in textlessShown
-    val swap = textlessUrl != null && textlessLoaded && logoLoaded
+    val swap = !better && textlessUrl != null && textlessLoaded && logoLoaded
     val swapAlpha by animateFloatAsState(
         targetValue = if (swap) 1f else 0f,
         animationSpec = tween(if (alreadyShown) 0 else 420),
@@ -414,7 +418,7 @@ private fun ForkPosterTop(
             }
             // 3. TMDB's text-free poster, shown once the logo is ready too.
             val textless = textlessUrl
-            if (textless != null) {
+            if (textless != null && !better) {
                 AsyncImage(
                     model = textless,
                     contentDescription = null,
@@ -456,7 +460,7 @@ private fun ForkPosterTop(
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     val logoUrl = data.logoUrl
-                    if (logoUrl != null) {
+                    if (logoUrl != null && !better) {
                         AsyncImage(
                             model = logoUrl,
                             contentDescription = data.name,
@@ -492,7 +496,7 @@ private fun ForkPosterTop(
         }
     }
     LaunchedEffect(key, data.logoUrl) {
-        if (data.logoUrl == null) OpenTiming.log("full picture ($phase): no logo yet, the tapped poster keeps its own title")
+        if (data.logoUrl == null && !better) OpenTiming.log("full picture ($phase): no logo yet, the tapped poster keeps its own title")
     }
 }
 

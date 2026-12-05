@@ -3,6 +3,7 @@ package com.nuvio.app.features.home
 import com.nuvio.app.core.poster.CustomPosterScreen
 import com.nuvio.app.core.poster.CustomPosterUrlRepository
 import com.nuvio.app.core.poster.withCustomPosterUrls
+import com.nuvio.app.core.ui.smooth.SmoothnessPlatform
 
 /*
  * Fork: a one-tap poster style in Settings > Enhanced. It just fills (or clears) the app's own
@@ -12,21 +13,62 @@ import com.nuvio.app.core.poster.withCustomPosterUrls
  * BetterPosters (btttr.cc) needs no key. It takes IMDb ids, and TMDB ids as "movie-123"/"series-123"
  * (Nuvio's resolver switches to those by itself for the TMDB-only titles in the For You rows).
  */
-internal enum class ForkPosterSource { Tmdb, BetterPosters, Custom }
+internal enum class ForkPosterSource { Tmdb, BetterPosters, BetterPostersYours, Custom }
 
 internal object ForkPosterSources {
-    const val BetterPostersPattern = "https://btttr.cc/poster/imdb/poster-default/{imdb_id}.jpg"
+    /** Plain BetterPosters: just the poster, no genre, rating or tags on it. */
+    val BetterPostersPattern = ForkBetterPostersLink.patternFor("https://btttr.cc", ForkBetterPostersLink.Plain)
+
+    /** The first version used BetterPosters' default (genre + rating + trend tags). */
+    private const val OldDefaultPattern = "https://btttr.cc/poster/imdb/poster-default/{imdb_id}.jpg"
+
+    /** Your own BetterPosters style, from the link you pasted (kept so you can switch back to it). */
+    private const val SavedLinkKey = "fork_better_posters_pattern_v1"
+
+    fun savedYours(): String? = runCatching {
+        SmoothnessPlatform.loadString(SavedLinkKey)
+    }.getOrNull()?.takeIf { it.isNotBlank() }
 
     fun of(pattern: String): ForkPosterSource = when {
         pattern.isBlank() -> ForkPosterSource.Tmdb
         pattern == BetterPostersPattern -> ForkPosterSource.BetterPosters
+        pattern.contains("btttr.cc") -> ForkPosterSource.BetterPostersYours
         else -> ForkPosterSource.Custom
+    }
+
+    /** The first build's BetterPosters showed genre + rating; you asked for none: switch once. */
+    fun migrate() {
+        CustomPosterUrlRepository.ensureLoaded()
+        if (CustomPosterUrlRepository.pattern.value == OldDefaultPattern) {
+            CustomPosterUrlRepository.setPattern(BetterPostersPattern)
+            ForkHome.log("posters: switched the old BetterPosters link (genre + rating) to the plain one")
+        }
+    }
+
+    /** A pasted btttr.cc link (manifest or poster link). Returns the message to show. */
+    fun useLink(input: String): Pair<Boolean, String> {
+        return when (val result = ForkBetterPostersLink.read(input)) {
+            is ForkBetterPostersLink.Result.Failed -> {
+                ForkHome.log("posters: BetterPosters link NOT used: ${result.reason}")
+                false to result.reason
+            }
+            is ForkBetterPostersLink.Result.Ok -> {
+                runCatching { SmoothnessPlatform.saveString(SavedLinkKey, result.pattern) }
+                CustomPosterUrlRepository.setPattern(result.pattern)
+                val style = ForkBetterPostersLink.describe(result.style)
+                ForkHome.log("posters: using your BetterPosters style ($style)")
+                ForkHome.refreshUi()
+                ForkDiscover.refreshPosters()
+                true to "Using your style: $style"
+            }
+        }
     }
 
     fun pick(source: ForkPosterSource) {
         when (source) {
             ForkPosterSource.Tmdb -> CustomPosterUrlRepository.clearPattern()
             ForkPosterSource.BetterPosters -> CustomPosterUrlRepository.setPattern(BetterPostersPattern)
+            ForkPosterSource.BetterPostersYours -> CustomPosterUrlRepository.setPattern(savedYours() ?: return)
             ForkPosterSource.Custom -> return
         }
         ForkHome.log("posters: now ${source.name} (${CustomPosterUrlRepository.pattern.value.ifBlank { "TMDB" }})")
@@ -47,7 +89,8 @@ internal object ForkPosterSources {
         val pattern = CustomPosterUrlRepository.patternForScreen(screen)
         return when (of(pattern)) {
             ForkPosterSource.Tmdb -> "TMDB"
-            ForkPosterSource.BetterPosters -> "BetterPosters"
+            ForkPosterSource.BetterPosters -> "BetterPosters (plain)"
+            ForkPosterSource.BetterPostersYours -> "BetterPosters (${ForkBetterPostersLink.describe(ForkBetterPostersLink.styleOf(pattern))})"
             ForkPosterSource.Custom -> "custom link (${pattern.substringAfter("://").substringBefore('/')})"
         }
     }

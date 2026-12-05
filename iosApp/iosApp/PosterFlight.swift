@@ -52,10 +52,12 @@ final class PosterFlightAnimator {
         }
         guard let plan = PosterFlight.shared.takePending(maxAgeMs: 1500) else { return false }
         guard overlay == nil else {
+            PosterFlight.shared.clearFlyingCard()
             log("open: a glide is already running, normal slide")
             return false
         }
         guard let window = Self.keyWindow() else {
+            PosterFlight.shared.clearFlyingCard()
             log("open: no window, normal slide")
             return false
         }
@@ -67,7 +69,34 @@ final class PosterFlightAnimator {
             cardImageURL: plan.cardImageUrl
         )
         guard window.bounds.intersects(flight.card) else {
+            PosterFlight.shared.clearFlyingCard()
             log("open: card is off screen, normal slide")
+            return false
+        }
+        // Wait two frames so the card's TOP ribbon (hidden on tap) is gone from the photo.
+        let wrapper = RouteWrapper(route: route)
+        let asked = CACurrentMediaTime()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { [weak self, weak coordinator] in
+            guard let self, let coordinator else { return }
+            let waited = Int((CACurrentMediaTime() - asked) * 1000)
+            if !self.startOpen(wrapper: wrapper, flight: flight, window: window, coordinator: coordinator, waitedMs: waited) {
+                PosterFlight.shared.clearFlyingCard()
+                PosterFlight.shared.hidePagePoster(hidden: false)
+                coordinator.path.append(wrapper)
+            }
+        }
+        return true
+    }
+
+    private func startOpen(
+        wrapper: RouteWrapper,
+        flight: Flight,
+        window: UIWindow,
+        coordinator: TabNavigationCoordinator,
+        waitedMs: Int
+    ) -> Bool {
+        guard overlay == nil else {
+            log("open: a glide is already running, normal slide")
             return false
         }
         guard let screenShot = window.snapshotView(afterScreenUpdates: false),
@@ -100,14 +129,13 @@ final class PosterFlightAnimator {
         overlay = container
 
         PosterFlight.shared.hidePagePoster(hidden: true)
-        let wrapper = RouteWrapper(route: route)
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             coordinator.path.append(wrapper)
         }
         flights[wrapper.id] = flight
-        log("open: page pushed without the slide, poster gliding from \(Self.describe(flight.card)) to \(Self.describe(flight.target))")
+        log("open: waited \(waitedMs) ms for the card's ribbon to hide; page pushed without the slide, poster gliding from \(Self.describe(flight.card)) to \(Self.describe(flight.target))")
         let landingCorner = max(flight.targetCorner, flight.cardCorner * flight.target.width / max(flight.card.width, 1))
         log("open: corners card \(Int(flight.cardCorner)) -> flying \(Int(landingCorner)) (page poster \(Int(flight.targetCorner))), no shadow, \(Int(openDuration * 1000)) ms" + (fullPicture ? ", full picture: growing to the full width, bottom melting into the page" : ""))
 
@@ -136,6 +164,7 @@ final class PosterFlightAnimator {
         glide.addCompletion { [weak self] _ in
             // The page's poster takes over, then the flying copy goes away a frame later.
             PosterFlight.shared.hidePagePoster(hidden: false)
+            PosterFlight.shared.clearFlyingCard()
             UIView.animate(withDuration: 0.08, delay: 0.02, options: [], animations: {
                 holder.alpha = 0
             }, completion: { _ in
@@ -298,6 +327,7 @@ final class PosterFlightAnimator {
             guard container.superview != nil else { return }
             PosterFlight.shared.hidePagePoster(hidden: false)
             PosterFlight.shared.hideCard(imageUrl: nil)
+            PosterFlight.shared.clearFlyingCard()
             container.removeFromSuperview()
             if self?.overlay === container { self?.overlay = nil }
             self?.log("safety: removed a glide overlay that was still on screen")

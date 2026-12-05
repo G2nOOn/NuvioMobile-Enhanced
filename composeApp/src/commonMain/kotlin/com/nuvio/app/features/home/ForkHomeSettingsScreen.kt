@@ -25,6 +25,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
@@ -147,17 +150,67 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit) {
                 // choice applies everywhere: For You Home, service pages, Discover and Luqman's screens.
                 val pattern by com.nuvio.app.core.poster.CustomPosterUrlRepository.pattern.collectAsState()
                 val source = ForkPosterSources.of(pattern)
+                val yours = remember(pattern) { ForkPosterSources.savedYours() }
+                var link by remember { mutableStateOf("") }
+                var message by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
                 SettingsSection(title = "POSTERS", isTablet = isTablet) {
                     SettingsGroup(isTablet = isTablet) {
                         SettingsChipRow(
                             title = "Poster style",
-                            description = "TMDB: the normal posters. BetterPosters (btttr.cc): cleaner, nicer " +
-                                "posters. If one can't load, the normal poster shows instead.",
+                            description = "TMDB: the normal posters. BetterPosters: cleaner, nicer posters " +
+                                "(btttr.cc). If one can't load, the normal poster shows instead.",
                             isTablet = isTablet,
                         ) {
                             Chip(label = "TMDB", selected = source == ForkPosterSource.Tmdb, onClick = { ForkPosterSources.pick(ForkPosterSource.Tmdb) })
                             Chip(label = "BetterPosters", selected = source == ForkPosterSource.BetterPosters, onClick = { ForkPosterSources.pick(ForkPosterSource.BetterPosters) })
+                            if (yours != null || source == ForkPosterSource.BetterPostersYours) {
+                                Chip(
+                                    label = "My BetterPosters",
+                                    selected = source == ForkPosterSource.BetterPostersYours,
+                                    onClick = { ForkPosterSources.pick(ForkPosterSource.BetterPostersYours) },
+                                )
+                            }
                             if (source == ForkPosterSource.Custom) Chip(label = "Your own link", selected = true, onClick = {})
+                        }
+                        if (source == ForkPosterSource.BetterPostersYours) {
+                            HintText("Your style: " + ForkBetterPostersLink.describe(ForkBetterPostersLink.styleOf(pattern)))
+                        }
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "Your own BetterPosters look",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                "Pick what you like at btttr.cc/configure, tap Copy Manifest URL, and paste it here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            androidx.compose.material3.OutlinedTextField(
+                                value = link,
+                                onValueChange = { link = it; message = null },
+                                modifier = Modifier.fillMaxWidth(),
+                                placeholder = { Text("https://btttr.cc/…/manifest.json", style = MaterialTheme.typography.bodySmall) },
+                                textStyle = MaterialTheme.typography.bodySmall,
+                                singleLine = true,
+                            )
+                            androidx.compose.material3.Button(
+                                onClick = {
+                                    message = ForkPosterSources.useLink(link)
+                                    if (message?.first == true) link = ""
+                                },
+                                enabled = link.isNotBlank(),
+                            ) { Text("Use this look") }
+                            message?.let { (ok, text) ->
+                                Text(
+                                    if (ok) "✓ $text" else text,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
                     }
                 }

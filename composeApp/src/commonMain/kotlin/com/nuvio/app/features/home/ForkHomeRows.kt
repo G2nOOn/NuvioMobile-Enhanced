@@ -85,6 +85,7 @@ internal fun ForkHomeRefreshEffect(progress: List<WatchProgressEntry>, watched: 
     LaunchedEffect(Unit) {
         val repo = com.nuvio.app.core.poster.CustomPosterUrlRepository
         repo.ensureLoaded()
+        ForkPosterSources.migrate()
         kotlinx.coroutines.flow.combine(repo.pattern, repo.enabledScreens) { pattern, screens -> pattern to screens }
             .drop(1)
             .collect { ForkHome.refreshUi() }
@@ -189,6 +190,11 @@ private fun ForkTop10Row(
                 )
                 Column(
                     modifier = Modifier
+                        // Hidden while this poster flies to its page, so it isn't in the flying photo.
+                        .graphicsLayer {
+                            val flying = com.nuvio.app.features.details.PosterFlight.flyingCardImageUrl
+                            alpha = if (flying != null && flying == item.poster) 0f else 1f
+                        }
                         .padding(start = 8.dp)
                         .width(30.dp)
                         .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))

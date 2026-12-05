@@ -78,6 +78,14 @@ object PosterFlight {
     internal var hiddenCardImageUrl by mutableStateOf<String?>(null)
         private set
 
+    /** The card being flown: its overlays (the TOP ribbon) hide so they aren't in the photo. */
+    internal var flyingCardImageUrl by mutableStateOf<String?>(null)
+        private set
+
+    fun clearFlyingCard() {
+        flyingCardImageUrl = null
+    }
+
     fun hidePagePoster(hidden: Boolean) {
         pagePosterHidden = hidden
     }
@@ -114,6 +122,7 @@ object PosterFlight {
                     cardImageUrl = cardImageUrl,
                 )
                 pendingAt = TimeSource.Monotonic.markNow()
+                flyingCardImageUrl = cardImageUrl
                 log("tap: card at ${w.toInt()}x${h.toInt()} (${(cardPx.left / d).toInt()}, ${(cardPx.top / d).toInt()}), glide planned")
             }
         }
@@ -126,6 +135,7 @@ object PosterFlight {
         pending = null
         pendingAt = null
         if (age > maxAgeMs) {
+            flyingCardImageUrl = null
             log("open: tap was ${age} ms ago (slow lookup), normal slide")
             return null
         }
@@ -136,6 +146,7 @@ object PosterFlight {
     fun clear() {
         pending = null
         pendingAt = null
+        flyingCardImageUrl = null
     }
 
     internal fun reportPagePoster(boundsPx: Rect, density: Float) {

@@ -321,10 +321,15 @@ private fun ForkPosterTop(
     val tmdbInstead = isBetterPoster(posterUrl) && com.nuvio.app.features.home.ForkTitlePicture.useTmdb
     val better = isBetterPoster(posterUrl) && !tmdbInstead
     LaunchedEffect(key) {
-        if (isBetterPoster(posterUrl)) {
+        if (isBetterPoster(posterUrl) && phase == "loading page") {
             OpenTiming.log(
                 "full picture ($phase): BetterPosters card; title page picture set to " +
-                    if (tmdbInstead) "TMDB (${if (data.posterFallbackUrl != null) "TMDB poster known" else "NO TMDB poster known, keeping BetterPosters"})" else "BetterPosters",
+                    if (tmdbInstead) {
+                        if (data.posterFallbackUrl != null) "TMDB: its poster at the biggest size, then the text-free one + logo"
+                        else "TMDB, but NO TMDB poster known: the BetterPoster at full size, then the text-free one + logo if found"
+                    } else {
+                        "BetterPosters"
+                    },
             )
         }
     }
@@ -335,14 +340,25 @@ private fun ForkPosterTop(
     }
     LaunchedEffect(key) {
         if (better) {
-            OpenTiming.log("full picture ($phase): BetterPosters: keeping its own title (it grows with the picture), no second logo, no swap")
+            if (phase == "loading page") {
+                OpenTiming.log("full picture: BetterPosters keeps its own title (it grows with the picture), no logo on top, no swap")
+            }
             return@LaunchedEffect
         }
-        if (textlessUrl != null || data.id.isBlank()) return@LaunchedEffect
+        // Already looked up (found or not): nothing to do, and nothing new to log.
+        if (com.nuvio.app.features.tmdb.TmdbMetadataService.cachedTextlessPoster(data.id, data.type) != null || data.id.isBlank()) {
+            return@LaunchedEffect
+        }
         val mark = TimeSource.Monotonic.markNow()
-        val found = runCatching {
+        val found = try {
             com.nuvio.app.features.tmdb.TmdbMetadataService.fetchTextlessPoster(data.id, data.type)
-        }.getOrNull()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            // The loading page made way for the page; the page carries on (the answer is cached).
+            throw cancelled
+        } catch (error: Throwable) {
+            OpenTiming.log("full picture ($phase): text-free poster lookup FAILED: ${error.message}")
+            null
+        }
         textlessUrl = found
         OpenTiming.log(
             "full picture ($phase): text-free poster ${if (found != null) "found" else "NOT found (keeping the tapped poster)"} " +
@@ -364,7 +380,7 @@ private fun ForkPosterTop(
             textlessShown += key
             OpenTiming.log(
                 "full picture ($phase): ${if (alreadyShown) "text-free picture + logo shown at once (seen before)" else "dissolving to the text-free picture, logo fading in"}" +
-                    (if (better) " (BetterPosters title -> logo)" else ""),
+                    (if (tmdbInstead) " (TMDB picture instead of BetterPosters)" else ""),
             )
         }
     }
@@ -407,13 +423,15 @@ private fun ForkPosterTop(
                     modifier = Modifier.fillMaxSize(),
                     onSuccess = { state ->
                         onBackdropLoaded?.invoke(state.painter, null)
-                        OpenTiming.log("full picture ($phase): tapped poster from ${state.result.dataSource}${if (better) " (BetterPosters)" else ""}")
+                        if (phase == "loading page" || state.result.dataSource != coil3.decode.DataSource.MEMORY_CACHE) {
+                            OpenTiming.log("full picture ($phase): tapped poster from ${state.result.dataSource}${if (better) " (BetterPosters)" else ""}")
+                        }
                     },
                     onError = { OpenTiming.log("full picture ($phase): tapped poster FAILED: ${DetailsWarmup.errorText(it.result.throwable)}") },
                 )
                 // 2. The same poster at full size, fading over it. The card's copy above was decoded at
                 // card size (about a third of the screen width), which looks pixelated stretched
-                // across the screen. TMDB links also move up to the bigger w780 file; other links
+                // across the screen. TMDB links also move up to the original (biggest) file; other links
                 // (BetterPosters) are decoded again from their own file at full size.
                 val sharp = remember(posterUrl, data.posterFallbackUrl, tmdbInstead) {
                     val tmdbPoster = data.posterFallbackUrl?.takeIf { tmdbInstead }
@@ -527,7 +545,7 @@ private fun ForkPosterTop(
         }
     }
     LaunchedEffect(key, data.logoUrl) {
-        if (data.logoUrl == null && !better) OpenTiming.log("full picture ($phase): no logo yet, the tapped poster keeps its own title")
+        if (data.logoUrl == null && !better && phase == "page") OpenTiming.log("full picture (page): this title has no logo, the tapped poster keeps its own title")
     }
 }
 

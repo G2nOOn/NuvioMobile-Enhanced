@@ -90,6 +90,8 @@ internal fun SeekPreviewOverlay(
                 "Player/SeekPreview",
                 "filmstrip opened at ${centre}s: $have of 5 nearby pictures ready, ${controller.savedCount} saved in all",
             )
+        } else if (strip) {
+            InAppLogger.debug("Player/SeekPreview", "filmstrip closed")
         }
     }
 
@@ -186,7 +188,7 @@ private fun SeekPreviewStrip(
                             CircularProgressIndicator(color = Color.White.copy(alpha = 0.8f), strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                         }
                     }
-                    else -> StripSideTile(controller, second, boxModifier.background(Color.White.copy(alpha = 0.08f)), tile.alpha)
+                    else -> StripSideTile(controller, second, boxModifier.border(1.dp, Color.White.copy(alpha = 0.12f), shape), tile.alpha)
                 }
             }
         }
@@ -205,22 +207,26 @@ private fun SeekPreviewStrip(
 /** A side picture: the saved one for [second]; a faint box that fills in once it's made. */
 @Composable
 private fun StripSideTile(controller: SeekPreviewController, second: Int, modifier: Modifier, alpha: Float) {
+    // Fork fix: produceState keeps its old value when [second] changes, so the side pictures used to
+    // stay frozen while dragging. Each new second now loads its own picture (or clears to empty).
     val bitmap by produceState<ImageBitmap?>(initialValue = null, controller, second) {
+        value = controller.savedPicture(second)
         while (value == null) {
+            delay(400)
             value = controller.savedPicture(second)
-            if (value == null) delay(400)
         }
     }
-    Box(modifier) {
+    Box(modifier.background(Color.Black)) {
         bitmap?.let { shown ->
             Image(
                 bitmap = shown,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                alpha = alpha,
                 modifier = Modifier.fillMaxSize(),
             )
         }
+        // Solid picture, darkened (not see-through, so buttons and video don't show behind it).
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 1f - alpha)))
     }
 }
 

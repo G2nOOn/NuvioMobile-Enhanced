@@ -183,6 +183,14 @@ internal class SeekPreviewController(
                 near?.let { frame = it }
             }
         }
+        // Fork: never leave a picture from more than 5 minutes away up (e.g. from the last drag);
+        // the loading circle shows until a close one arrives.
+        frame?.let { shown ->
+            if (abs(shown.positionMs - bucket) > FarPictureMs) {
+                InAppLogger.debug(LogTag, "no picture near ${bucket / 1000}s yet (closest ${shown.positionMs / 1000}s), loading")
+                frame = null
+            }
+        }
         requests.value = bucket
         if (worker == null) worker = scope.launch { decodeRequests() }
     }
@@ -524,6 +532,9 @@ internal class SeekPreviewController(
 
     private object UnsupportedSeekPreviewSource : RuntimeException("no frame source for this stream")
 }
+
+/** Fork: pictures further than this from the finger aren't shown. */
+private const val FarPictureMs = 300_000L
 
 internal fun bucketFor(positionMs: Long, durationMs: Long): Long {
     val bucketMs = (durationMs / BucketsPerTitle).coerceIn(MinBucketMs, MaxBucketMs)

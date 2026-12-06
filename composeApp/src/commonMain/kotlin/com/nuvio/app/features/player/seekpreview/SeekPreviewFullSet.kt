@@ -45,6 +45,15 @@ private const val RefocusAfterS = 60
 
 /** How far the finger must move on the bar before the pictures are made around it instead. */
 private const val FingerRefocusAfterS = 30
+
+/** At most one re-plan for the finger per this long (dragging back and forth re-planned ~30×/s). */
+private const val FingerRefocusEveryMs = 1000L
+
+/** Workers start in pairs this far apart, so the video itself gets going first. */
+private const val WorkerStartStaggerMs = 1500L
+
+/** A saved picture further than this from the finger isn't shown (the loading circle instead). */
+private const val MaxShownDistanceS = 300
 private const val Tag = "Player/SeekPreview/Full"
 
 /**
@@ -121,7 +130,13 @@ internal class SeekPreviewFullSet(
         )
         if (available.size >= planned) return
         job = scope.launch {
-            repeat(Workers) { index -> launch { worker(index + 1) } }
+            repeat(Workers) { index ->
+                launch {
+                    val wait = (index / 2) * WorkerStartStaggerMs
+                    if (wait > 0) delay(wait)
+                    worker(index + 1)
+                }
+            }
         }
     }
 
@@ -138,25 +153,31 @@ internal class SeekPreviewFullSet(
     fun focus(positionMs: Long) = refocus(positionMs, RefocusAfterS, "playing")
 
     /** Where the finger is on the bar while dragging: that part jumps the queue. */
-    fun focusFinger(positionMs: Long) = refocus(positionMs, FingerRefocusAfterS, "finger")
+    fun focusFinger(positionMs: Long) {
+        if (lastFingerRefocus.elapsedNow().inWholeMilliseconds < FingerRefocusEveryMs) return
+        if (refocus(positionMs, FingerRefocusAfterS, "finger")) lastFingerRefocus = TimeSource.Monotonic.markNow()
+    }
 
-    private fun refocus(positionMs: Long, thresholdS: Int, why: String) {
-        if (closed) return
+    private var lastFingerRefocus = TimeSource.Monotonic.markNow().minus(kotlin.time.Duration.parse("10s"))
+
+    private fun refocus(positionMs: Long, thresholdS: Int, why: String): Boolean {
+        if (closed) return false
         val second = (positionMs / 1000L).toInt()
         val current = if (wantedAnchorS >= 0) wantedAnchorS else planAnchorS
-        if (abs(second - current) < thresholdS) return
+        if (abs(second - current) < thresholdS) return false
         wantedAnchorS = second
         InAppLogger.info(Tag, "$why at ${second}s: making pictures around there first (${available.size}/$planned)")
+        return true
     }
 
     /** True when [second] (a multiple of 10) has a picture on the phone. */
     fun has(second: Int): Boolean = second in available
 
-    /** The closest second with a picture to [positionMs], or null. */
+    /** The closest second with a picture to [positionMs] (within 5 minutes), or null. */
     fun nearestSecond(positionMs: Long): Int? {
         if (available.isEmpty()) return null
         val snapped = ((positionMs / 1000L + FullSetStepS / 2) / FullSetStepS * FullSetStepS).toInt()
-        for (step in 0..(durationS / FullSetStepS + 1)) {
+        for (step in 0..(MaxShownDistanceS / FullSetStepS)) {
             val up = snapped + step * FullSetStepS
             if (up in available) return up
             val down = snapped - step * FullSetStepS

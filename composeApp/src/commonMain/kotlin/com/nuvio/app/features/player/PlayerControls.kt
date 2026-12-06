@@ -361,6 +361,14 @@ internal fun PlayerControlsShell(
                 )
             }
 
+            // Fork: like Netflix, the middle buttons fade away while you drag the bar (the preview
+            // pictures sit where they are).
+            var forkBarTouched by remember { mutableStateOf(false) }
+            val forkCentreAlpha by animateFloatAsState(
+                targetValue = if (forkBarTouched && seekPreview != null) 0f else 1f,
+                animationSpec = tween(150),
+                label = "forkCentreControlsAlpha",
+            )
             if (showPlaybackControls) {
                 CompositionLocalProvider(
                     LocalLayoutDirection provides if (useLegacyLayout) LocalLayoutDirection.current else LayoutDirection.Ltr,
@@ -385,7 +393,8 @@ internal fun PlayerControlsShell(
                         },
                         modifier = Modifier
                             .align(Alignment.Center)
-                            .padding(bottom = centerBottomPadding),
+                            .padding(bottom = centerBottomPadding)
+                            .graphicsLayer { alpha = forkCentreAlpha },
                     )
                 }
             }
@@ -484,7 +493,10 @@ internal fun PlayerControlsShell(
                             onScrubFinished(it)
                         },
                         seekPreview = seekPreview,
-                        onTouchChange = onTimelineTouchChange,
+                        onTouchChange = { touched ->
+                            forkBarTouched = touched
+                            onTimelineTouchChange(touched)
+                        },
                         chapters = chapters,
                     )
                     PlayerControlActions(

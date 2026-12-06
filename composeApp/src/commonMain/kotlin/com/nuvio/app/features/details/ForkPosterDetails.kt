@@ -210,8 +210,14 @@ private fun rememberPosterPageColor(url: String?): Color {
     val dominant = com.nuvio.app.core.ui.rememberArtworkDominantColor(url, enabled = dominantEnabled)
     val background = MaterialTheme.colorScheme.background
     val target = if (dominantEnabled && dominant != null) background.blendWith(dominant, 0.42f) else background
-    // Eases in when the colour is worked out a moment after the page opens (instead of a jump).
-    return androidx.compose.animation.animateColorAsState(target, tween(320), label = "fork_page_colour").value
+    // Worked out right away (within the first few frames): used at once, no fade from black.
+    // Worked out later: eases in instead of jumping.
+    val opened = remember { TimeSource.Monotonic.markNow() }
+    val shown = remember { androidx.compose.animation.Animatable(target) }
+    LaunchedEffect(target) {
+        if (opened.elapsedNow().inWholeMilliseconds < 250) shown.snapTo(target) else shown.animateTo(target, tween(320))
+    }
+    return shown.value
 }
 
 private fun Color.blendWith(target: Color, fraction: Float): Color = Color(

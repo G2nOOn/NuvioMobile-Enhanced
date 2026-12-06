@@ -39,6 +39,13 @@ import androidx.compose.ui.unit.sp
 import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.features.player.formatPlaybackTime
 import kotlin.math.roundToInt
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import com.nuvio.app.core.logging.InAppLogger
+import kotlinx.coroutines.delay
 
 // Fork: Netflix-size on a 15 Pro Max held sideways (932 pt wide): about a quarter of the width.
 private val PreviewWidth = 256.dp
@@ -53,6 +60,8 @@ internal fun SeekPreviewOverlay(
     durationMs: Long,
     modifier: Modifier = Modifier,
     gap: Dp = 12.dp,
+    /** Fork: show the filmstrip (scenes before and after) instead of one picture. */
+    strip: Boolean = false,
 ) {
     if (controller == null || durationMs <= 0L) return
     val visible = active && !controller.isUnavailable
@@ -71,9 +80,27 @@ internal fun SeekPreviewOverlay(
     LaunchedEffect(visible) {
         if (visible) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
     }
+    val showStrip = strip && visible
+    LaunchedEffect(showStrip) {
+        if (showStrip) {
+            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            val centre = stripCentreSecond(positionMs)
+            val have = (-20..20 step 10).count { controller.hasSaved(centre + it) }
+            InAppLogger.debug(
+                "Player/SeekPreview",
+                "filmstrip opened at ${centre}s: $have of 5 nearby pictures ready, ${controller.savedCount} saved in all",
+            )
+        }
+    }
 
+    BoxWithConstraints(modifier) {
+    val stripTiles = when {
+        maxWidth >= StripWideMinWidth -> StripWide
+        maxWidth >= StripNarrowMinWidth -> StripNarrow
+        else -> null
+    }
     Layout(
-        modifier = modifier,
+        modifier = Modifier.fillMaxSize(),
         content = {
             AnimatedVisibility(
                 visible = visible,
@@ -89,7 +116,11 @@ internal fun SeekPreviewOverlay(
                     animationSpec = tween(160),
                 ),
             ) {
-                SeekPreviewBubble(controller = controller, positionMs = positionMs)
+                if (showStrip && stripTiles != null) {
+                    SeekPreviewStrip(controller = controller, positionMs = positionMs, durationMs = durationMs, tiles = stripTiles)
+                } else {
+                    SeekPreviewBubble(controller = controller, positionMs = positionMs)
+                }
             }
         },
     ) { measurables, constraints ->
@@ -101,6 +132,94 @@ internal fun SeekPreviewOverlay(
             val x = (fraction * width - placeable.width / 2f).roundToInt()
                 .coerceIn(0, (width - placeable.width).coerceAtLeast(0))
             placeable.place(x, -placeable.height - gap.roundToPx())
+        }
+    }
+    }
+}
+
+/** Fork: one filmstrip tile: how far from the middle (seconds) and how wide. */
+private class StripTile(val offsetS: Int, val width: Dp, val alpha: Float)
+
+// Sideways on a 15 Pro Max: 5 pictures (about 770 dp in all). Upright: 3 smaller ones.
+private val StripWideMinWidth = 780.dp
+private val StripNarrowMinWidth = 352.dp
+private val StripWide = listOf(
+    StripTile(-20, 100.dp, 0.55f), StripTile(-10, 140.dp, 0.8f), StripTile(0, PreviewWidth, 1f),
+    StripTile(10, 140.dp, 0.8f), StripTile(20, 100.dp, 0.55f),
+)
+private val StripNarrow = listOf(StripTile(-10, 80.dp, 0.75f), StripTile(0, 176.dp, 1f), StripTile(10, 80.dp, 0.75f))
+
+private fun stripCentreSecond(positionMs: Long): Int = ((positionMs / 1000L + 5L) / 10L * 10L).toInt()
+
+@Composable
+private fun SeekPreviewStrip(
+    controller: SeekPreviewController,
+    positionMs: Long,
+    durationMs: Long,
+    tiles: List<StripTile>,
+) {
+    val centre = stripCentreSecond(positionMs)
+    val lastSecond = (durationMs / 1000L).toInt()
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            tiles.forEach { tile ->
+                val second = centre + tile.offsetS
+                val shape = RoundedCornerShape(if (tile.offsetS == 0) 12.dp else 8.dp)
+                val boxModifier = Modifier
+                    .size(width = tile.width, height = tile.width / DefaultAspectRatio)
+                    .clip(shape)
+                when {
+                    second < 0 || second > lastSecond -> Spacer(boxModifier)
+                    tile.offsetS == 0 -> Box(
+                        boxModifier
+                            .background(Color.Black)
+                            .border(1.dp, Color.White.copy(alpha = 0.3f), shape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val frame = controller.frame
+                        if (frame != null) {
+                            Image(frame.bitmap, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        } else {
+                            CircularProgressIndicator(color = Color.White.copy(alpha = 0.8f), strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    else -> StripSideTile(controller, second, boxModifier.background(Color.White.copy(alpha = 0.08f)), tile.alpha)
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = formatPlaybackTime(positionMs),
+            style = MaterialTheme.nuvioTypeScale.labelSm.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum"),
+            color = Color.White,
+            modifier = Modifier
+                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 3.dp),
+        )
+    }
+}
+
+/** A side picture: the saved one for [second]; a faint box that fills in once it's made. */
+@Composable
+private fun StripSideTile(controller: SeekPreviewController, second: Int, modifier: Modifier, alpha: Float) {
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, controller, second) {
+        while (value == null) {
+            value = controller.savedPicture(second)
+            if (value == null) delay(400)
+        }
+    }
+    Box(modifier) {
+        bitmap?.let { shown ->
+            Image(
+                bitmap = shown,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = alpha,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }

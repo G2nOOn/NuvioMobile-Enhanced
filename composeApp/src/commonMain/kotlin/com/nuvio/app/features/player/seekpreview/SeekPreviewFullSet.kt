@@ -43,15 +43,15 @@ private const val ProgressLogEvery = 20
 /** How far the playhead must move before the order is re-planned around it. */
 private const val RefocusAfterS = 60
 
-/** A saved picture further than this from the finger isn't shown (it would be the wrong scene). */
-private const val MaxSavedDistanceS = 20
+/** How far the finger must move on the bar before the pictures are made around it instead. */
+private const val FingerRefocusAfterS = 30
 private const val Tag = "Player/SeekPreview/Full"
 
 /**
  * Fork: the whole movie's seek-bar pictures, made in the background (Netflix-style) and kept on the
  * phone as long as the app remembers the link for this movie/episode ("Reuse last link").
  *
- * Order: around where you are first (1 min each way), then one per minute over the whole bar, then
+ * Order: around where you are first (1 min each way), then one per 5 minutes, then one per minute over the whole bar, then
  * every 30 s, then every 10 s, each pass going outward from where you are. Three connections in
  * parallel, key frames only. Pauses while you drag, while the video buffers, in the background, in
  * Low Power Mode, when the phone is warm, and on mobile data (unless "Seek-bar previews on mobile
@@ -135,19 +135,28 @@ internal class SeekPreviewFullSet(
      * Where the video is playing now. When it has moved a minute or more from where the order was
      * planned (resume, a jump, or just watching on), the next pictures are made around here first.
      */
-    fun focus(positionMs: Long) {
+    fun focus(positionMs: Long) = refocus(positionMs, RefocusAfterS, "playing")
+
+    /** Where the finger is on the bar while dragging: that part jumps the queue. */
+    fun focusFinger(positionMs: Long) = refocus(positionMs, FingerRefocusAfterS, "finger")
+
+    private fun refocus(positionMs: Long, thresholdS: Int, why: String) {
         if (closed) return
         val second = (positionMs / 1000L).toInt()
-        if (abs(second - planAnchorS) < RefocusAfterS || abs(second - wantedAnchorS) < RefocusAfterS) return
+        val current = if (wantedAnchorS >= 0) wantedAnchorS else planAnchorS
+        if (abs(second - current) < thresholdS) return
         wantedAnchorS = second
-        InAppLogger.info(Tag, "playing at ${second}s: making pictures around there first (${available.size}/$planned)")
+        InAppLogger.info(Tag, "$why at ${second}s: making pictures around there first (${available.size}/$planned)")
     }
 
-    /** The closest second with a picture to [positionMs] (within 20 s), or null. */
+    /** True when [second] (a multiple of 10) has a picture on the phone. */
+    fun has(second: Int): Boolean = second in available
+
+    /** The closest second with a picture to [positionMs], or null. */
     fun nearestSecond(positionMs: Long): Int? {
         if (available.isEmpty()) return null
         val snapped = ((positionMs / 1000L + FullSetStepS / 2) / FullSetStepS * FullSetStepS).toInt()
-        for (step in 0..(MaxSavedDistanceS / FullSetStepS)) {
+        for (step in 0..(durationS / FullSetStepS + 1)) {
             val up = snapped + step * FullSetStepS
             if (up in available) return up
             val down = snapped - step * FullSetStepS
@@ -280,7 +289,7 @@ internal class SeekPreviewFullSet(
     }
 
     /**
-     * Around where you are (1 min each way), then every minute, every 30 s, every 10 s; each pass
+     * Around where you are (1 min each way), then every 5 minutes, every minute, every 30 s, every 10 s; each pass
      * from where you are outward.
      */
     private fun plan(durationS: Int, anchorS: Int): List<Int> {
@@ -290,6 +299,7 @@ internal class SeekPreviewFullSet(
         val ordered = LinkedHashSet<Int>()
         fun add(list: List<Int>) = list.sortedBy { abs(it - anchor) }.forEach { ordered += it }
         add(grid.filter { abs(it - anchor) <= 60 })
+        add(grid.filter { it % 300 == 0 })
         add(grid.filter { it % 60 == 0 })
         add(grid.filter { it % 30 == 0 })
         add(grid)

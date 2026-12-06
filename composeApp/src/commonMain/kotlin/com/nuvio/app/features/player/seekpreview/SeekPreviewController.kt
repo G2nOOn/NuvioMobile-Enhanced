@@ -119,6 +119,17 @@ internal class SeekPreviewController(
     }
     private var fullSetShowJob: Job? = null
     private var lastLoggedSavedSecond = -1
+    private var dragLogged = false
+
+    /** Fork: true when the whole-movie picture for [second] is on the phone (for the filmstrip). */
+    fun hasSaved(second: Int): Boolean = fullSet?.has(second) == true
+
+    /** Fork: the whole-movie picture for [second], or null if it isn't made yet. */
+    suspend fun savedPicture(second: Int): ImageBitmap? =
+        fullSet?.takeIf { it.has(second) }?.bitmap(second)
+
+    /** Fork: how many whole-movie pictures are saved, for the debug log. */
+    val savedCount: Int get() = fullSet?.count ?: 0
 
     /** Fork: where the video is playing, so the whole-movie pictures are made around there first. */
     fun playingAt(positionMs: Long) {
@@ -153,6 +164,12 @@ internal class SeekPreviewController(
         warmJob?.cancel()
         releaseJob?.cancel()
         val bucket = bucketFor(positionMs.coerceIn(0L, durationMs), durationMs)
+        if (!dragLogged) {
+            dragLogged = true
+            InAppLogger.debug(LogTag, "drag started at ${bucket / 1000}s; ${fullSet?.count ?: 0} saved pictures so far")
+        }
+        // Fork: the part under your finger jumps the queue for the whole-movie pictures.
+        fullSet?.focusFinger(bucket)
         val cached = cache.remove(bucket)?.also { cache[bucket] = it }
         if (cached != null) {
             frame = SeekPreviewFrame(bucket, cached)
@@ -211,6 +228,8 @@ internal class SeekPreviewController(
     }
 
     fun endScrub() {
+        if (dragLogged) InAppLogger.debug(LogTag, "drag ended; ${fullSet?.count ?: 0} saved pictures")
+        dragLogged = false
         scrubbing = false
         if (feed != null) {
             feedWanted?.let { feedAnchorMs = it }
@@ -395,7 +414,12 @@ internal class SeekPreviewController(
                 frame = SeekPreviewFrame(second * 1000L, bitmap)
                 if (second != lastLoggedSavedSecond) {
                     lastLoggedSavedSecond = second
-                    InAppLogger.debug(LogTag, "showing the saved picture at ${second}s for ${wantedMs / 1000}s")
+                    val away = abs(second - wantedMs / 1000L)
+                    InAppLogger.debug(
+                        LogTag,
+                        "showing the saved picture at ${second}s for ${wantedMs / 1000}s" +
+                            if (away > 10) " ($away s away, exact frame on its way)" else "",
+                    )
                 }
             }
         }

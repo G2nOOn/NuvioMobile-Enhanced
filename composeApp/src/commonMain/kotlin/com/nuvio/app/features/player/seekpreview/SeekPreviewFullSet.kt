@@ -32,7 +32,7 @@ internal const val FullSetStepS = 10
 /** Pictures are made this wide: the preview's 256 points on a 3x iPhone screen. */
 internal const val FullSetWidthPx = 768
 
-private const val Workers = 3
+private const val Workers = 6
 private const val MaxDecodedInMemory = 30
 private const val WorkerGiveUpAfterFailures = 6
 private const val MaxTotalBytes = 1_500L * 1024 * 1024
@@ -51,7 +51,7 @@ private const val Tag = "Player/SeekPreview/Full"
  * Fork: the whole movie's seek-bar pictures, made in the background (Netflix-style) and kept on the
  * phone as long as the app remembers the link for this movie/episode ("Reuse last link").
  *
- * Order: around where you are first (2 min each way), then one per minute over the whole bar, then
+ * Order: around where you are first (1 min each way), then one per minute over the whole bar, then
  * every 30 s, then every 10 s, each pass going outward from where you are. Three connections in
  * parallel, key frames only. Pauses while you drag, while the video buffers, in the background, in
  * Low Power Mode, when the phone is warm, and on mobile data (unless "Seek-bar previews on mobile
@@ -271,7 +271,6 @@ internal class SeekPreviewFullSet(
      * playback itself often makes the phone warm, and stopping then meant no pictures at all.
      */
     private fun pauseReason(number: Int): String? = when {
-        isScrubbing() -> "you're dragging the bar"
         isBuffering() -> "the video is buffering"
         !appActive -> "app in the background"
         SmoothnessMode.deviceReason == SmoothnessReason.LowPower -> "Low Power Mode"
@@ -281,7 +280,7 @@ internal class SeekPreviewFullSet(
     }
 
     /**
-     * Around where you are (2 min each way), then every minute, every 30 s, every 10 s; each pass
+     * Around where you are (1 min each way), then every minute, every 30 s, every 10 s; each pass
      * from where you are outward.
      */
     private fun plan(durationS: Int, anchorS: Int): List<Int> {
@@ -290,7 +289,7 @@ internal class SeekPreviewFullSet(
         val anchor = (anchorS / FullSetStepS) * FullSetStepS
         val ordered = LinkedHashSet<Int>()
         fun add(list: List<Int>) = list.sortedBy { abs(it - anchor) }.forEach { ordered += it }
-        add(grid.filter { abs(it - anchor) <= 120 })
+        add(grid.filter { abs(it - anchor) <= 60 })
         add(grid.filter { it % 60 == 0 })
         add(grid.filter { it % 30 == 0 })
         add(grid)

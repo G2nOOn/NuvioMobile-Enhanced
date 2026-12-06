@@ -4,11 +4,11 @@ import ComposeApp
 
 /// Fork: Vyse-style poster glide between a poster card and the details page.
 ///
-/// Opening: the screen and the tapped card are photographed and laid over the app (the card's spot
-/// in the old screen is covered, so the poster isn't seen twice), the page is pushed without the
-/// sideways slide, then the old screen fades away (sinking slightly) while the card's picture
-/// glides (ease-in-out, like Flutter's Hero in Vyse) to where the page draws its poster. The
-/// page's own poster stays hidden until the glide lands, then takes over.
+/// Opening: the real poster picture (loaded by PosterFlight.kt right at the tap, about 20-40 ms)
+/// glides from the card to where the page draws its poster, while the old screen (a still of it,
+/// with the card's spot covered) fades away. The page is pushed without the sideways slide; its
+/// own poster stays hidden until the glide lands, then takes over with the same picture. No
+/// picture in time (about 0.2 s) or it failed: the normal slide, never a photo of the card.
 ///
 /// Back button: the same in reverse (page fades, poster glides back into its card), through the
 /// page's `navigationItem.backAction`. The swipe back keeps the normal iOS slide.
@@ -27,7 +27,7 @@ final class PosterFlightAnimator {
         let targetCorner: CGFloat
         let cardImageURL: String
         let cardFallbackURL: String?
-        /// The real poster picture it flew in with (nil: it flew a photo of the card).
+        /// The real poster picture it flew in with.
         var picture: UIImage?
     }
 
@@ -78,23 +78,24 @@ final class PosterFlightAnimator {
             log("open: card is off screen, normal slide")
             return false
         }
-        // Wait two frames so the card's TOP ribbon (hidden on tap) is gone from the photo. The
-        // floating back button hides for those frames too: when the card sits under it (top-left),
-        // it was photographed with the card and grew huge with the poster.
-        let bar = Self.hideNavigationBar()
         let wrapper = RouteWrapper(route: route)
         let asked = CACurrentMediaTime()
         waitForPicture(flight: flight, asked: asked, attempt: 0) { [weak self, weak coordinator] picture in
             guard let self, let coordinator else {
-                bar?.restore()
                 PosterFlight.shared.clearFlyingCard()
+                return
+            }
+            let waited = Int((CACurrentMediaTime() - asked) * 1000)
+            guard let picture else {
+                self.log("open: real picture not there after \(waited) ms, normal slide")
+                PosterFlight.shared.clearFlyingCard()
+                PosterFlight.shared.hidePagePoster(hidden: false)
+                coordinator.path.append(wrapper)
                 return
             }
             var flight = flight
             flight.picture = picture
-            let waited = Int((CACurrentMediaTime() - asked) * 1000)
-            if !self.startOpen(wrapper: wrapper, flight: flight, window: window, coordinator: coordinator, waitedMs: waited, bar: bar) {
-                bar?.restore()
+            if !self.startOpen(wrapper: wrapper, flight: flight, window: window, coordinator: coordinator, waitedMs: waited) {
                 PosterFlight.shared.clearFlyingCard()
                 PosterFlight.shared.hidePagePoster(hidden: false)
                 coordinator.path.append(wrapper)
@@ -103,13 +104,12 @@ final class PosterFlightAnimator {
         return true
     }
 
-    /// Two frames at least (the ribbon and bars hide), then as soon as the real picture is ready,
-    /// for up to about 0.2 s; after that it flies a photo of the card instead.
+    /// Checks every frame for the real picture, for up to about 0.2 s (it's usually ready in 20-40 ms).
     private func waitForPicture(flight: Flight, asked: CFTimeInterval, attempt: Int, done: @escaping (UIImage?) -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.034 : 0.016)) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.016) {
             let picture = PosterFlight.shared.flightPicture(cardImageUrl: flight.cardImageURL) as? UIImage
             // Stop waiting as soon as it's ready, or as soon as loading it has failed.
-            if picture != nil || attempt >= 10 || PosterFlight.shared.flightPictureFailed(cardImageUrl: flight.cardImageURL) {
+            if picture != nil || attempt >= 12 || PosterFlight.shared.flightPictureFailed(cardImageUrl: flight.cardImageURL) {
                 done(picture)
             } else {
                 self.waitForPicture(flight: flight, asked: asked, attempt: attempt + 1, done: done)
@@ -130,24 +130,18 @@ final class PosterFlightAnimator {
         flight: Flight,
         window: UIWindow,
         coordinator: TabNavigationCoordinator,
-        waitedMs: Int,
-        bar: HiddenBars?
+        waitedMs: Int
     ) -> Bool {
         guard overlay == nil else {
             log("open: a glide is already running, normal slide")
             return false
         }
-        guard let screenShot = window.snapshotView(afterScreenUpdates: false),
-              let posterShot = flight.picture.map(pictureView) ?? window.resizableSnapshotView(
-                  from: flight.card,
-                  afterScreenUpdates: false,
-                  withCapInsets: .zero
-              )
-        else {
-            log("open: couldn't photograph the screen, normal slide")
+        guard let picture = flight.picture else { return false }
+        guard let screenShot = window.snapshotView(afterScreenUpdates: false) else {
+            log("open: couldn't take a still of the screen, normal slide")
             return false
         }
-        let realPicture = flight.picture != nil
+        let posterShot = pictureView(picture)
 
         let container = UIView(frame: window.bounds)
         container.backgroundColor = .clear
@@ -173,15 +167,10 @@ final class PosterFlightAnimator {
         withTransaction(transaction) {
             coordinator.path.append(wrapper)
         }
-        // The new page's back button shows again (it's photographed nowhere).
-        bar?.restore()
         flights[wrapper.id] = flight
-        log("open: waited \(waitedMs) ms; flying \(realPicture ? "the REAL picture (\(Int(flight.picture?.size.width ?? 0))x\(Int(flight.picture?.size.height ?? 0)))" : "a PHOTO of the card (real picture not ready)\(bar.map { ", \($0.what) hidden for it" } ?? "")"); page pushed without the slide, poster gliding from \(Self.describe(flight.card)) to \(Self.describe(flight.target))")
-        // A photo of the card has the card's rounded corners baked in, so its clip grows with them;
-        // the real picture has none, so its corners simply go from the card's to the page's.
-        let landingCorner = realPicture
-            ? flight.targetCorner
-            : max(flight.targetCorner, flight.cardCorner * flight.target.width / max(flight.card.width, 1))
+        log("open: waited \(waitedMs) ms; flying the real picture (\(Int(picture.size.width))x\(Int(picture.size.height))); page pushed without the slide, poster gliding from \(Self.describe(flight.card)) to \(Self.describe(flight.target))")
+        // The real picture has no corners of its own: they simply go from the card's to the page's.
+        let landingCorner = flight.targetCorner
         log("open: corners card \(Int(flight.cardCorner)) -> flying \(Int(landingCorner)) (page poster \(Int(flight.targetCorner))), no shadow, \(Int(openDuration * 1000)) ms" + (fullPicture ? ", full picture: growing to the full width, bottom melting into the page" : ""))
 
         let started = CACurrentMediaTime()
@@ -196,10 +185,6 @@ final class PosterFlightAnimator {
             controlPoint2: glideCurve.1
         ) {
             holder.frame = flight.target
-            // The card's photo keeps its own rounded corners as it grows, so the clip grows with
-            // them. A smaller clip would show the dark background around the card's corners.
-            // (Full picture: the top corners sit under the screen's own rounded corners and the
-            // bottom ones melt away.)
             holder.subviews.first?.layer.cornerRadius = landingCorner
         }
         glide.addCompletion { [weak self] _ in
@@ -291,16 +276,7 @@ final class PosterFlightAnimator {
             coordinator.pop()
             return
         }
-        // The back button sits on top of the full picture: hide it for two frames so it isn't
-        // photographed (it would shrink into the card with the poster), then glide.
-        let bar = Self.hideNavigationBar()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.034) { [weak self, weak coordinator] in
-            guard let self, let coordinator else {
-                bar?.restore()
-                return
-            }
-            self.glideBack(wrapperID: wrapperID, flight: flight, from: from, window: window, coordinator: coordinator, bar: bar)
-        }
+        glideBack(wrapperID: wrapperID, flight: flight, from: from, window: window, coordinator: coordinator)
     }
 
     private func glideBack(
@@ -308,38 +284,33 @@ final class PosterFlightAnimator {
         flight: Flight,
         from: CGRect,
         window: UIWindow,
-        coordinator: TabNavigationCoordinator,
-        bar: HiddenBars?
+        coordinator: TabNavigationCoordinator
     ) {
-        guard coordinator.path.last?.id == wrapperID else {
-            bar?.restore()
-            log("back: this page closed while waiting, nothing to do")
-            flights[wrapperID] = nil
-            return
-        }
         guard overlay == nil else {
-            bar?.restore()
             log("back: a glide is already running, normal back")
             flights[wrapperID] = nil
             coordinator.pop()
             return
         }
-        let backPicture = (PosterFlight.shared.backPicture(cardImageUrl: flight.cardImageURL, cardFallbackUrl: flight.cardFallbackURL) as? UIImage) ?? flight.picture
-        guard let pageShot = window.snapshotView(afterScreenUpdates: false),
-              let posterShot = backPicture.map(pictureView) ?? window.resizableSnapshotView(from: from, afterScreenUpdates: false, withCapInsets: .zero)
-        else {
-            bar?.restore()
-            log("back: couldn't photograph the screen, normal back")
+        guard let backPicture = (PosterFlight.shared.backPicture(cardImageUrl: flight.cardImageURL, cardFallbackUrl: flight.cardFallbackURL) as? UIImage) ?? flight.picture else {
+            log("back: no real picture, normal back")
+            flights[wrapperID] = nil
             coordinator.pop()
             return
         }
+        guard let pageShot = window.snapshotView(afterScreenUpdates: false) else {
+            log("back: couldn't take a still of the screen, normal back")
+            coordinator.pop()
+            return
+        }
+        let posterShot = pictureView(backPicture)
 
         let container = UIView(frame: window.bounds)
         container.addSubview(pageShot)
         let holder = makeHolder(posterShot, frame: from, corner: flight.targetCorner)
         // The real picture has no page fade on it: start with the page's fade and let it go as it shrinks.
-        let backMelt: UIView? = backPicture != nil ? makeMelt(in: holder) : nil
-        if let backMelt { paintMelt(backMelt, with: PosterFlight.shared.pageMelt()) }
+        let backMelt = makeMelt(in: holder)
+        paintMelt(backMelt, with: PosterFlight.shared.pageMelt())
         container.addSubview(holder)
         window.addSubview(container)
         overlay = container
@@ -351,9 +322,8 @@ final class PosterFlightAnimator {
         withTransaction(transaction) {
             coordinator.pop()
         }
-        bar?.restore() // the page underneath shows its own back button again
         flights[wrapperID] = nil
-        log("back: page closed without the slide\(backPicture != nil ? ", flying the real picture" : (bar.map { ", photo (\($0.what) kept out)" } ?? ", photo")), poster gliding back to \(Self.describe(flight.card))")
+        log("back: page closed without the slide, flying the real picture back to \(Self.describe(flight.card))")
 
         let started = CACurrentMediaTime()
         let fade = UIViewPropertyAnimator(duration: backDuration * 0.6, curve: .easeOut) {
@@ -367,7 +337,7 @@ final class PosterFlightAnimator {
         ) {
             holder.frame = flight.card
             holder.subviews.first?.layer.cornerRadius = flight.cardCorner
-            backMelt?.alpha = 0
+            backMelt.alpha = 0
         }
         glide.addCompletion { [weak self] _ in
             PosterFlight.shared.hideCard(imageUrl: nil)
@@ -461,21 +431,6 @@ final class PosterFlightAnimator {
         CATransaction.commit()
     }
 
-    /// Hides the bars that float over the content (the back button at the top, the tab bar at
-    /// the bottom) for the photo, so a card under one of them isn't photographed with it.
-    private static func hideNavigationBar() -> HiddenBars? {
-        let navigation = visibleNavigationController()
-        var nav: UINavigationBar? = navigation?.navigationBar
-        if let shown = nav, shown.isHidden || shown.alpha == 0 { nav = nil }
-        var tab: UITabBar? = navigation?.tabBarController?.tabBar
-        if let shown = tab, shown.isHidden || shown.alpha == 0 { tab = nil }
-        guard nav != nil || tab != nil else { return nil }
-        let hidden = HiddenBars(nav: nav, navAlpha: nav?.alpha ?? 1, tab: tab, tabAlpha: tab?.alpha ?? 1)
-        nav?.alpha = 0
-        tab?.alpha = 0
-        return hidden
-    }
-
     /// Safety net: never leave the overlay on screen.
     private func removeOverlayLater(_ container: UIView) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
@@ -483,8 +438,6 @@ final class PosterFlightAnimator {
             PosterFlight.shared.hidePagePoster(hidden: false)
             PosterFlight.shared.hideCard(imageUrl: nil)
             PosterFlight.shared.clearFlyingCard()
-            Self.visibleNavigationController()?.navigationBar.alpha = 1
-            Self.visibleNavigationController()?.tabBarController?.tabBar.alpha = 1
             container.removeFromSuperview()
             if self?.overlay === container { self?.overlay = nil }
             self?.log("safety: removed a glide overlay that was still on screen")
@@ -526,21 +479,4 @@ final class PosterFlightAnimator {
 /// A view whose own layer is a gradient, so it stretches with the flying picture.
 private final class MeltView: UIView {
     override class var layerClass: AnyClass { CAGradientLayer.self }
-}
-
-/// Bars hidden for a glide's photo, and how to show them again exactly as they were.
-private struct HiddenBars {
-    let nav: UINavigationBar?
-    let navAlpha: CGFloat
-    let tab: UITabBar?
-    let tabAlpha: CGFloat
-
-    var what: String {
-        [nav != nil ? "the back button" : nil, tab != nil ? "the tab bar" : nil].compactMap { $0 }.joined(separator: " and ")
-    }
-
-    func restore() {
-        nav?.alpha = navAlpha
-        tab?.alpha = tabAlpha
-    }
 }

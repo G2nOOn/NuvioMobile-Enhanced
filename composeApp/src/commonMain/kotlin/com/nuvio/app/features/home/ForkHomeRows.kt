@@ -27,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -169,11 +168,6 @@ private fun ForkTop10Row(
             )
             Column(
                 modifier = Modifier
-                    // Hidden while this poster flies to its page, so it isn't in the flying photo.
-                    .graphicsLayer {
-                        val flying = com.nuvio.app.features.details.PosterFlight.flyingCardImageUrl
-                        alpha = if (flying != null && flying == item.poster) 0f else 1f
-                    }
                     .padding(start = 8.dp)
                     .width(30.dp)
                     .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))

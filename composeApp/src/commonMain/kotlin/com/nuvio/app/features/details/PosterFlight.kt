@@ -178,7 +178,7 @@ object PosterFlight {
                 melt = null // the new page reports its own
                 meltLogged = null
                 DetailsWarmup.prefetchSharpPoster()
-                // The real picture for the glide (Swift waits up to ~0.2 s for it, else photographs).
+                // The real picture for the glide (Swift waits up to ~0.2 s for it, else the normal slide).
                 flightPicture = null
                 flightPictureFor = null
                 flightPictureFailedFor = null
@@ -211,7 +211,7 @@ object PosterFlight {
                         flightPictureFailedFor = cardImageUrl
                     }
                     log(
-                        "tap: real picture ${if (picture != null) "ready" else "NOT ready (will photograph the card)"} after " +
+                        "tap: real picture ${if (picture != null) "ready" else "NOT ready (normal slide)"} after " +
                             "${mark.elapsedNow().inWholeMilliseconds} ms: ${loaded.second}" +
                             (image?.let { ", ${it.width}x${it.height} px" } ?: "") +
                             (if (image != null && picture == null) ", turning it into an iPhone picture failed${convertProblem?.let { ": $it" } ?: " (no picture made)"}" else ""),

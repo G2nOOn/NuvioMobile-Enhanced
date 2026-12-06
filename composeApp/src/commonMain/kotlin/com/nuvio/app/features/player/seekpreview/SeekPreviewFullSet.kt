@@ -149,7 +149,7 @@ internal class SeekPreviewFullSet(
         var failures = 0
         try {
             while (scope.isActive && !closed) {
-                val reason = pauseReason()
+                val reason = pauseReason(number)
                 if (reason != null) {
                     if (reason != lastPause) {
                         lastPause = reason
@@ -228,12 +228,17 @@ internal class SeekPreviewFullSet(
         }
     }
 
-    private fun pauseReason(): String? = when {
+    /**
+     * Why worker [number] should wait right now, or null to carry on. When the phone is warm
+     * (iOS "serious"), only worker 1 keeps going, slowly, instead of everything stopping: video
+     * playback itself often makes the phone warm, and stopping then meant no pictures at all.
+     */
+    private fun pauseReason(number: Int): String? = when {
         isScrubbing() -> "you're dragging the bar"
         isBuffering() -> "the video is buffering"
         !appActive -> "app in the background"
         SmoothnessMode.deviceReason == SmoothnessReason.LowPower -> "Low Power Mode"
-        SmoothnessMode.deviceReason == SmoothnessReason.Hot -> "the phone is warm"
+        SmoothnessMode.deviceReason == SmoothnessReason.Hot && number > 1 -> "the phone is warm (1 worker keeps going)"
         !local && !DownloadNetworkGuard.transportState.value && !SmoothnessMode.seekPreviewsOnMobile -> "on mobile data (toggle off)"
         else -> null
     }

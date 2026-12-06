@@ -28,6 +28,9 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
     private static let swsBilinear: Int32 = 2
     private static let swsColorspaceItu709: Int32 = 1
     private static let swsColorspaceItu601: Int32 = 5
+    private static let swsColorspaceBt2020: Int32 = 9
+    private var videoDescription: String?
+    private var hdrLogged = false
     private static let noPtsValue = Int64.min
 
     init(url: String, headers: [String: String]) {
@@ -65,6 +68,12 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             return nil
         }
         return data
+    }
+
+    func describe() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return videoDescription
     }
 
     func lastError() -> String? {
@@ -143,6 +152,14 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
         formatContext = context
         codecContext = decoderContext
         videoStreamIndex = streamIndex
+        let codecName = String(cString: avcodec_get_name(parameters.pointee.codec_id))
+        let transfer = parameters.pointee.color_trc
+        let hdr = transfer == AVCOL_TRC_SMPTE2084 ? "HDR10/PQ (tone-mapped)"
+            : transfer == AVCOL_TRC_ARIB_STD_B67 ? "HLG (tone-mapped)" : "SDR"
+        let dolbyVision = parameters.pointee.codec_tag == Self.fourCC("dvh1") || parameters.pointee.codec_tag == Self.fourCC("dvhe")
+        videoDescription = "\(parameters.pointee.width)x\(parameters.pointee.height) \(codecName), \(hdr)" +
+            (dolbyVision ? ", Dolby Vision (colours may be a little off)" : "") +
+            ", colour space \(parameters.pointee.color_space.rawValue)"
         return true
     }
 
@@ -304,7 +321,9 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
         }
         defer { sws_freeContext(scaler) }
 
-        let colorspace = sourceHeight >= 720 ? Self.swsColorspaceItu709 : Self.swsColorspaceItu601
+        let wideGamut = frame.pointee.colorspace == AVCOL_SPC_BT2020_NCL || frame.pointee.colorspace == AVCOL_SPC_BT2020_CL
+        let colorspace = wideGamut ? Self.swsColorspaceBt2020
+            : (sourceHeight >= 720 ? Self.swsColorspaceItu709 : Self.swsColorspaceItu601)
         if let coefficients = sws_getCoefficients(colorspace) {
             let fullRange: Int32 = frame.pointee.color_range == AVCOL_RANGE_JPEG ? 1 : 0
             _ = sws_setColorspaceDetails(scaler, coefficients, fullRange, coefficients, 1, 0, 1 << 16, 1 << 16)
@@ -323,6 +342,19 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             return nil
         }
 
+        // Fork: HDR (PQ / HLG) frames look grey and washed out as plain 8-bit; map them to normal
+        // brightness and contrast, like the picture on screen.
+        let transfer = frame.pointee.color_trc
+        if transfer == AVCOL_TRC_SMPTE2084 || transfer == AVCOL_TRC_ARIB_STD_B67 {
+            Self.applyTable(
+                pixels,
+                width: Int(targetWidth),
+                height: Int(targetHeight),
+                stride: Int(output.pointee.linesize.0),
+                table: transfer == AVCOL_TRC_SMPTE2084 ? Self.pqTable : Self.hlgTable
+            )
+        }
+
         let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
         guard let bitmapContext = CGContext(
             data: pixels,
@@ -333,7 +365,62 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: bitmapInfo
         ), let image = bitmapContext.makeImage() else { return nil }
-        return UIImage(cgImage: image).jpegData(compressionQuality: 0.8)
+        return UIImage(cgImage: image).jpegData(compressionQuality: 0.82)
+    }
+
+    // MARK: HDR to normal (fork)
+
+    private static func fourCC(_ code: String) -> UInt32 {
+        var value: UInt32 = 0
+        for (index, byte) in code.utf8.prefix(4).enumerated() {
+            value |= UInt32(byte) << (8 * UInt32(index))
+        }
+        return value
+    }
+
+    /// Per-channel table: HDR signal (0-255) -> light -> tone-mapped -> normal gamma (0-255).
+    private static func makeTable(_ toLight: (Double) -> Double) -> [UInt8] {
+        let peak = 1000.0 / 203.0 // 1000-nit highlights, 203-nit reference white
+        return (0..<256).map { level in
+            let light = max(0, toLight(Double(level) / 255.0))
+            let mapped = light * (1 + light / (peak * peak)) / (1 + light) // extended Reinhard
+            let encoded = pow(min(1, max(0, mapped)), 1 / 2.2)
+            return UInt8(min(255, max(0, (encoded * 255).rounded())))
+        }
+    }
+
+    private static let pqTable: [UInt8] = makeTable { signal in
+        let m1 = 2610.0 / 16384.0, m2 = 2523.0 / 4096.0 * 128.0
+        let c1 = 3424.0 / 4096.0, c2 = 2413.0 / 4096.0 * 32.0, c3 = 2392.0 / 4096.0 * 32.0
+        let p = pow(signal, 1 / m2)
+        let nits = pow(max(p - c1, 0) / (c2 - c3 * p), 1 / m1) * 10000
+        return nits / 203
+    }
+
+    private static let hlgTable: [UInt8] = makeTable { signal in
+        let a = 0.17883277, b = 0.28466892, c = 0.55991073
+        let scene = signal <= 0.5 ? signal * signal / 3 : (exp((signal - c) / a) + b) / 12
+        return pow(scene, 1.2) * 1000 / 203
+    }
+
+    private static func applyTable(
+        _ base: UnsafeMutablePointer<UInt8>,
+        width: Int,
+        height: Int,
+        stride: Int,
+        table: [UInt8]
+    ) {
+        table.withUnsafeBufferPointer { lookup in
+            for row in 0..<height {
+                let line = base + row * stride
+                for column in 0..<width {
+                    let pixel = line + column * 4
+                    pixel[0] = lookup[Int(pixel[0])]
+                    pixel[1] = lookup[Int(pixel[1])]
+                    pixel[2] = lookup[Int(pixel[2])]
+                }
+            }
+        }
     }
 
     // MARK: Teardown

@@ -339,6 +339,29 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit, page: Int = ForkSettings
                                 ForkHome.log("setting changed: save data on mobile data ${if (on) "ON" else "off"}")
                             },
                         )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsSwitchRow(
+                            title = "Seek-bar previews on mobile data",
+                            description = "On Wi-Fi the whole movie's seek-bar pictures are made in the background " +
+                                "(one every 10 seconds, like Netflix). On: mobile data too (it can use a lot of data).",
+                            checked = SmoothnessMode.seekPreviewsOnMobile,
+                            isTablet = isTablet,
+                            onCheckedChange = { on ->
+                                SmoothnessMode.updateSeekPreviewsOnMobile(on)
+                                ForkHome.log("setting changed: seek-bar previews on mobile data ${if (on) "ON" else "off"}")
+                            },
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        var clearedSets by remember { mutableStateOf<Int?>(null) }
+                        SettingsNavigationRow(
+                            title = "Clear seek-bar pictures",
+                            description = clearedSets?.let { "Cleared ($it saved ${if (it == 1) "set" else "sets"})." }
+                                ?: "Pictures are kept as long as the app remembers the link you played (Reuse last link).",
+                            isTablet = isTablet,
+                            onClick = {
+                                clearedSets = com.nuvio.app.features.player.seekpreview.SeekPreviewFullSet.clearAll()
+                            },
+                        )
                     }
                 }
             }

@@ -1,0 +1,342 @@
+package com.nuvio.app.features.player.seekpreview
+
+import androidx.compose.ui.graphics.ImageBitmap
+import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.core.ui.smooth.SmoothnessMode
+import com.nuvio.app.core.ui.smooth.SmoothnessReason
+import com.nuvio.app.features.downloads.DownloadNetworkGuard
+import com.nuvio.app.features.player.PlayerSettingsRepository
+import com.nuvio.app.features.streams.StreamLinkCacheRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.ExperimentalResourceApi
+import org.jetbrains.compose.resources.decodeToImageBitmap
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.concurrent.Volatile
+import kotlin.math.abs
+import kotlin.time.Clock
+import kotlin.time.TimeSource
+
+/** Seek-bar pictures every 10 seconds, like Netflix. */
+internal const val FullSetStepS = 10
+
+/** Pictures are made this wide: the preview's 256 points on a 3x iPhone screen. */
+internal const val FullSetWidthPx = 768
+
+private const val Workers = 3
+private const val MaxDecodedInMemory = 30
+private const val WorkerGiveUpAfterFailures = 6
+private const val MaxTotalBytes = 1_500L * 1024 * 1024
+private const val NoLinkKeepMs = 24L * 60 * 60 * 1000
+private const val PausePollMs = 700L
+private const val ProgressLogEvery = 60
+private const val Tag = "Player/SeekPreview/Full"
+
+/**
+ * Fork: the whole movie's seek-bar pictures, made in the background (Netflix-style) and kept on the
+ * phone as long as the app remembers the link for this movie/episode ("Reuse last link").
+ *
+ * Order: around where you are first (2 min each way), then one per minute over the whole bar, then
+ * every 30 s, then every 10 s, each pass going outward from where you are. Three connections in
+ * parallel, key frames only. Pauses while you drag, while the video buffers, in the background, in
+ * Low Power Mode, when the phone is warm, and on mobile data (unless "Seek-bar previews on mobile
+ * data" is on). Files on the phone are always allowed.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class SeekPreviewFullSet(
+    private val url: String,
+    private val headers: Map<String, String>,
+    private val contentKey: String?,
+    private val scope: CoroutineScope,
+    private val isScrubbing: () -> Boolean,
+    private val isBuffering: () -> Boolean,
+) {
+    private val local = url.startsWith("file:") || url.startsWith("/")
+    private val urlKey = url.substringBefore('?').substringBefore('#')
+    private val linkKey: String = contentKey?.let { key -> rememberedLink(key)?.let(::linkIdentity) }.orEmpty()
+    val setId: String = hash64("${contentKey.orEmpty()}|$urlKey|$linkKey")
+
+    private val available = HashSet<Int>()
+    private val decoded = LinkedHashMap<Int, ImageBitmap>()
+    private val decodeDispatcher = Dispatchers.Default.limitedParallelism(1)
+    private val workDispatcher = Dispatchers.IO.limitedParallelism(Workers)
+    private val queueLock = Mutex()
+    private var queue: Iterator<Int> = emptyList<Int>().iterator()
+    private var planned = 0
+    private var passEnds = IntArray(0)
+    private var job: Job? = null
+    private var made = 0
+    private var skippedErrors = 0
+    private var started = TimeSource.Monotonic.markNow()
+    private var lastPause: String? = null
+    private var finishedLogged = false
+    private var describedVideo = false
+
+    @Volatile
+    var appActive = true
+
+    @Volatile
+    private var closed = false
+
+    /** Seconds with a picture on the phone. */
+    val count: Int get() = available.size
+
+    fun start(durationMs: Long, anchorMs: Long) {
+        if (job != null || durationMs <= 0L) return
+        val durationS = (durationMs / 1000L).toInt()
+        loadExisting()
+        scope.launch(Dispatchers.IO) { cleanUp(keep = setId) }
+        val plan = plan(durationS, (anchorMs / 1000L).toInt())
+        planned = plan.size
+        queue = plan.filter { it !in available }.iterator()
+        writeMeta(durationS)
+        started = TimeSource.Monotonic.markNow()
+        InAppLogger.info(
+            Tag,
+            "set $setId: ${available.size}/$planned pictures already on the phone, " +
+                "${if (local) "file on the phone" else if (linkKey.isNotEmpty()) "kept while the link is remembered" else "no remembered link, kept 24 h"}; " +
+                "starting ${if (available.size >= planned) "nothing (complete)" else "$Workers workers at ${FullSetWidthPx}px"}",
+        )
+        if (available.size >= planned) return
+        job = scope.launch {
+            repeat(Workers) { index -> launch { worker(index + 1) } }
+        }
+    }
+
+    fun stop() {
+        closed = true
+        job?.cancel()
+        job = null
+    }
+
+    /** The closest second with a picture to [positionMs], or null. */
+    fun nearestSecond(positionMs: Long): Int? {
+        if (available.isEmpty()) return null
+        val snapped = ((positionMs / 1000L + FullSetStepS / 2) / FullSetStepS * FullSetStepS).toInt()
+        for (step in 0..400) {
+            val up = snapped + step * FullSetStepS
+            if (up in available) return up
+            val down = snapped - step * FullSetStepS
+            if (down >= 0 && down in available) return down
+        }
+        return null
+    }
+
+    /** The picture for [second], from memory or read from the phone (null if missing). */
+    @OptIn(ExperimentalResourceApi::class)
+    suspend fun bitmap(second: Int): ImageBitmap? {
+        decoded.remove(second)?.let { decoded[second] = it; return it }
+        val bitmap = withContext(decodeDispatcher) {
+            val bytes = SeekPreviewDisk.read(setId, "$second.jpg") ?: return@withContext null
+            runCatching { bytes.decodeToImageBitmap() }.getOrNull()
+        } ?: return null
+        decoded[second] = bitmap
+        while (decoded.size > MaxDecodedInMemory) decoded.remove(decoded.keys.first())
+        return bitmap
+    }
+
+    private suspend fun worker(number: Int) {
+        var source: SeekPreviewFrameSource? = null
+        var failures = 0
+        try {
+            while (scope.isActive && !closed) {
+                val reason = pauseReason()
+                if (reason != null) {
+                    if (reason != lastPause) {
+                        lastPause = reason
+                        InAppLogger.info(Tag, "paused: $reason (${available.size}/$planned)")
+                    }
+                    delay(PausePollMs)
+                    continue
+                }
+                if (lastPause != null) {
+                    InAppLogger.info(Tag, "carrying on (${available.size}/$planned)")
+                    lastPause = null
+                }
+                val second = queueLock.withLock { if (queue.hasNext()) queue.next() else null } ?: break
+                if (second in available) continue
+                val mark = TimeSource.Monotonic.markNow()
+                val bytes = try {
+                    withContext(workDispatcher) {
+                        val active = source ?: openSeekPreviewFrameSource(url, headers).also { source = it }
+                            ?: throw IllegalStateException("no frame source for this stream")
+                        active.frameJpeg(second * 1000L, FullSetWidthPx)
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    failures++
+                    skippedErrors++
+                    InAppLogger.warn(Tag, "worker $number: ${second}s failed after ${mark.elapsedNow().inWholeMilliseconds} ms: ${error.message}")
+                    if (failures >= WorkerGiveUpAfterFailures) {
+                        InAppLogger.warn(Tag, "worker $number stopped after $failures failures in a row (stream may not allow jumping)")
+                        return
+                    }
+                    continue
+                }
+                if (bytes == null) {
+                    InAppLogger.warn(Tag, "worker $number: this platform can't save pictures, stopping")
+                    return
+                }
+                failures = 0
+                if (!describedVideo) {
+                    describedVideo = true
+                    InAppLogger.info(Tag, "video: ${source?.describe() ?: "unknown"}; first picture ${bytes.size / 1024} KB")
+                }
+                if (!SeekPreviewDisk.write(setId, "$second.jpg", bytes)) {
+                    InAppLogger.warn(Tag, "worker $number: couldn't save ${second}s (phone storage?)")
+                    continue
+                }
+                available += second
+                made++
+                InAppLogger.debug(Tag, "worker $number: ${second}s in ${mark.elapsedNow().inWholeMilliseconds} ms, ${bytes.size / 1024} KB")
+                logProgress()
+            }
+        } finally {
+            source?.let { active ->
+                runCatching { active.cancel() }
+                runCatching { withContext(workDispatcher) { active.close() } }
+            }
+            if (!finishedLogged && !closed && queue.hasNext().not() && available.size >= planned - skippedErrors) {
+                finishedLogged = true
+                InAppLogger.info(
+                    Tag,
+                    "complete: ${available.size}/$planned pictures in ${started.elapsedNow().inWholeSeconds} s " +
+                        "(${SeekPreviewDisk.sizeBytes(setId) / 1024 / 1024} MB, $skippedErrors failed)",
+                )
+            }
+        }
+    }
+
+    private fun logProgress() {
+        val have = available.size
+        val passIndex = passEnds.indexOfFirst { have == it }
+        if (passIndex >= 0) {
+            val name = listOf("around where you are", "every minute", "every 30 s", "every 10 s").getOrElse(passIndex) { "pass" }
+            InAppLogger.info(Tag, "pass done: $name ($have/$planned, ${started.elapsedNow().inWholeSeconds} s)")
+        } else if (made % ProgressLogEvery == 0) {
+            InAppLogger.info(Tag, "progress: $have/$planned pictures, ${started.elapsedNow().inWholeSeconds} s")
+        }
+    }
+
+    private fun pauseReason(): String? = when {
+        isScrubbing() -> "you're dragging the bar"
+        isBuffering() -> "the video is buffering"
+        !appActive -> "app in the background"
+        SmoothnessMode.deviceReason == SmoothnessReason.LowPower -> "Low Power Mode"
+        SmoothnessMode.deviceReason == SmoothnessReason.Hot -> "the phone is warm"
+        !local && !DownloadNetworkGuard.transportState.value && !SmoothnessMode.seekPreviewsOnMobile -> "on mobile data (toggle off)"
+        else -> null
+    }
+
+    /**
+     * Around where you are (2 min each way), then every minute, every 30 s, every 10 s; each pass
+     * from where you are outward.
+     */
+    private fun plan(durationS: Int, anchorS: Int): List<Int> {
+        val last = (durationS - 2).coerceAtLeast(0)
+        val grid = (0..last step FullSetStepS).toList()
+        val anchor = (anchorS / FullSetStepS) * FullSetStepS
+        val ordered = LinkedHashSet<Int>()
+        val ends = IntArray(4)
+        fun add(list: List<Int>) = list.sortedBy { abs(it - anchor) }.forEach { ordered += it }
+        add(grid.filter { abs(it - anchor) <= 120 }); ends[0] = ordered.size
+        add(grid.filter { it % 60 == 0 }); ends[1] = ordered.size
+        add(grid.filter { it % 30 == 0 }); ends[2] = ordered.size
+        add(grid); ends[3] = ordered.size
+        passEnds = ends
+        return ordered.toList()
+    }
+
+    private fun loadExisting() {
+        SeekPreviewDisk.list(setId).forEach { name ->
+            name.removeSuffix(".jpg").takeIf { it != name }?.toIntOrNull()?.let { available += it }
+        }
+    }
+
+    private fun writeMeta(durationS: Int) {
+        if (SeekPreviewDisk.read(setId, "meta.txt") != null) return
+        val text = "content=${contentKey.orEmpty()}\nlink=$linkKey\nlocal=$local\ncreated=${nowMs()}\nduration=$durationS\n"
+        SeekPreviewDisk.write(setId, "meta.txt", text.encodeToByteArray())
+    }
+
+    companion object {
+        private var cleanedThisRun = false
+
+        private fun nowMs(): Long = Clock.System.now().toEpochMilliseconds()
+
+        private fun rememberedLink(contentKey: String): com.nuvio.app.features.streams.CachedStreamLink? {
+            val settings = PlayerSettingsRepository.uiState.value
+            if (!settings.streamReuseLastLinkEnabled) return null
+            return StreamLinkCacheRepository.getValid(contentKey, settings.streamReuseLastLinkCacheHours * 60L * 60L * 1000L)
+        }
+
+        private fun linkIdentity(link: com.nuvio.app.features.streams.CachedStreamLink): String =
+            hash64("${link.url.substringBefore('?')}|${link.filename.orEmpty()}|${link.videoSize ?: 0}|${link.infoHash.orEmpty()}|${link.cachedAtMs}")
+
+        /**
+         * Deletes sets the app no longer remembers the link for (expired, or replaced by another
+         * link), sets without a remembered link after 24 h, then the oldest ones past 1.5 GB.
+         */
+        fun cleanUp(keep: String?) {
+            if (cleanedThisRun) return
+            cleanedThisRun = true
+            val now = nowMs()
+            val kept = mutableListOf<Pair<String, Long>>()
+            var deleted = 0
+            for (set in SeekPreviewDisk.listSets()) {
+                if (set == keep) continue
+                val meta = SeekPreviewDisk.read(set, "meta.txt")?.decodeToString()
+                    ?.lines()?.filter { '=' in it }?.associate { it.substringBefore('=') to it.substringAfter('=') }
+                val created = meta?.get("created")?.toLongOrNull() ?: 0L
+                val content = meta?.get("content").orEmpty()
+                val link = meta?.get("link").orEmpty()
+                val stillValid = when {
+                    meta == null -> false
+                    link.isNotEmpty() && content.isNotEmpty() ->
+                        rememberedLink(content)?.let(::linkIdentity) == link
+                    else -> now - created < NoLinkKeepMs
+                }
+                if (stillValid) kept += set to created else {
+                    SeekPreviewDisk.delete(set)
+                    deleted++
+                }
+            }
+            var total = kept.sumOf { SeekPreviewDisk.sizeBytes(it.first) }
+            for ((set, _) in kept.sortedBy { it.second }) {
+                if (total <= MaxTotalBytes) break
+                val size = SeekPreviewDisk.sizeBytes(set)
+                SeekPreviewDisk.delete(set)
+                total -= size
+                deleted++
+            }
+            InAppLogger.info(Tag, "clean-up: ${kept.size} sets kept (${total / 1024 / 1024} MB), $deleted removed")
+        }
+
+        /** Settings button: removes every saved set. */
+        fun clearAll(): Int {
+            val sets = SeekPreviewDisk.listSets()
+            sets.forEach(SeekPreviewDisk::delete)
+            InAppLogger.info(Tag, "cleared all seek-bar pictures (${sets.size} sets)")
+            return sets.size
+        }
+
+        private fun hash64(text: String): String {
+            var hash = -0x340d631b7bdddcdbL // FNV-1a 64-bit offset basis
+            for (char in text) {
+                hash = hash xor char.code.toLong()
+                hash *= 0x100000001b3L
+            }
+            return hash.toULong().toString(16)
+        }
+    }
+}

@@ -15,6 +15,7 @@ import com.nuvio.app.features.downloads.DownloadNetworkGuard
 object SmoothnessMode {
     private const val UserEnabledKey = "fork_smoothness_mode_enabled"
     private const val AutomaticKey = "fork_smoothness_mode_automatic"
+    private const val SeekPreviewsMobileKey = "fork_seek_previews_mobile_v1"
     private const val MobileEssentialsKey = "fork_save_mobile_data_v2"
 
     var userEnabled: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(UserEnabledKey) ?: false)
@@ -32,6 +33,18 @@ object SmoothnessMode {
      */
     var mobileEssentialsOnly: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(MobileEssentialsKey) ?: false)
         private set
+
+    /**
+     * "Seek-bar previews on mobile data" (off by default). Wi-Fi always makes the whole movie's
+     * seek-bar pictures in the background; on mobile data only when this is on.
+     */
+    var seekPreviewsOnMobile: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(SeekPreviewsMobileKey) ?: false)
+        private set
+
+    fun updateSeekPreviewsOnMobile(enabled: Boolean) {
+        seekPreviewsOnMobile = enabled
+        SmoothnessPlatform.saveBoolean(SeekPreviewsMobileKey, enabled)
+    }
 
     /** Saving data right now: the switch is on and the phone isn't on Wi-Fi. */
     val savingDataNow: Boolean

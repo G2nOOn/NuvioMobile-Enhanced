@@ -9,7 +9,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -508,7 +510,23 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
                 activeTorrentInfoHash == null
         },
         headers = activeSourceHeaders,
+        // Fork: whole-movie seek-bar pictures live as long as this movie/episode's remembered link.
+        contentKey = activeVideoId?.let { videoId ->
+            com.nuvio.app.features.streams.StreamLinkCacheRepository.contentKey(
+                type = contentType ?: parentMetaType,
+                videoId = videoId,
+                parentMetaId = parentMetaId,
+                season = activeSeasonNumber,
+                episode = activeEpisodeNumber,
+            )
+        },
     )
+    // Fork: the background pictures pause while the app isn't in front.
+    val seekPreviewLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val seekPreviewLifecycleState by seekPreviewLifecycle.currentStateFlow.collectAsState()
+    LaunchedEffect(seekPreview, seekPreviewLifecycleState) {
+        seekPreview?.appActive = seekPreviewLifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+    }
     val seekPreviewHasDuration by remember(seekPreview) { derivedStateOf { playbackSnapshot.durationMs > 0L } }
     LaunchedEffect(seekPreview, seekPreviewHasDuration) {
         if (seekPreviewHasDuration) seekPreview?.warmUpFeed(playbackSnapshot.positionMs, playbackSnapshot.durationMs)
@@ -554,6 +572,19 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
         val shownBeforeExit = remember { booleanArrayOf(controlsVisible) }
         if (!controlsFadingOut) shownBeforeExit[0] = controlsVisible
         val displayedPositionMs = scrubbingPositionMs ?: playbackSnapshot.positionMs
+        // Fork: the video dims a little while you drag the bar (Netflix-style), so the preview stands out.
+        val scrubDim by androidx.compose.animation.core.animateFloatAsState(
+            targetValue = if (isScrubbingTimeline && seekPreview != null) 0.25f else 0f,
+            animationSpec = androidx.compose.animation.core.tween(180),
+            label = "fork_scrub_dim",
+        )
+        if (scrubDim > 0f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = scrubDim)),
+            )
+        }
         val orientationToggleSupported = rememberPlayerOrientationToggleSupported()
         val portraitPlayback by PlayerOrientationPreference.portrait.collectAsStateWithLifecycle()
         val pipAvailable = isIos && playerSettingsUiState.miniPlayerEnabled &&

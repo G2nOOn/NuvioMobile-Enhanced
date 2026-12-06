@@ -29,7 +29,8 @@ import kotlin.math.abs
 import kotlin.time.TimeSource
 import kotlin.time.TimeSource.Monotonic.ValueTimeMark
 
-private const val FrameMaxWidthPx = 320
+// Fork: 768 px = the 256-point preview on a 3x iPhone screen (was 320).
+private const val FrameMaxWidthPx = FullSetWidthPx
 
 private const val MaxCachedFrames = 100
 
@@ -63,6 +64,8 @@ internal class SeekPreviewFrame(val positionMs: Long, val bitmap: ImageBitmap)
 internal class SeekPreviewController(
     private val url: String,
     private val headers: Map<String, String>,
+    /** Fork: the movie/episode (Reuse last link key), so its whole-movie pictures live as long as the link. */
+    private val contentKey: String? = null,
 ) {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val decodeDispatcher = Dispatchers.IO.limitedParallelism(1)
@@ -101,6 +104,28 @@ internal class SeekPreviewController(
     @Volatile
     var playbackBuffering = false
 
+    /** Fork: the whole movie's pictures, made in the background (iPhone). */
+    private val fullSet: SeekPreviewFullSet? = if (SeekPreviewDisk.supported) {
+        SeekPreviewFullSet(
+            url = url,
+            headers = headers,
+            contentKey = contentKey,
+            scope = scope,
+            isScrubbing = { scrubbing },
+            isBuffering = { playbackBuffering },
+        )
+    } else {
+        null
+    }
+    private var fullSetShowJob: Job? = null
+
+    /** Fork: the player is on screen (not in the background). */
+    var appActive: Boolean
+        get() = fullSet?.appActive ?: true
+        set(value) {
+            fullSet?.appActive = value
+        }
+
     var frame by mutableStateOf<SeekPreviewFrame?>(null)
         private set
 
@@ -126,13 +151,22 @@ internal class SeekPreviewController(
         if (cached != null) {
             frame = SeekPreviewFrame(bucket, cached)
         } else {
-            nearestCached(bucket)?.let { frame = it }
+            val near = nearestCached(bucket)
+            // Fork: the whole-movie picture closest to the finger, when it's closer than any exact one.
+            val second = fullSet?.nearestSecond(bucket)
+            if (second != null && (near == null || abs(second * 1000L - bucket) < abs(near.positionMs - bucket))) {
+                showFullSetPicture(second, bucket)
+            } else {
+                near?.let { frame = it }
+            }
         }
         requests.value = bucket
         if (worker == null) worker = scope.launch { decodeRequests() }
     }
 
     fun warmUpFeed(positionMs: Long, durationMs: Long) {
+        // Fork: start the whole movie's pictures as soon as the length is known.
+        if (!isUnavailable && durationMs > 0L) fullSet?.start(durationMs, positionMs)
         if (isUnavailable || durationMs <= 0L || scrubbing) return
         if (openFeed() != null) warmUp(positionMs, durationMs)
     }
@@ -344,7 +378,22 @@ internal class SeekPreviewController(
         }
     }
 
+    private fun showFullSetPicture(second: Int, wantedMs: Long) {
+        val set = fullSet ?: return
+        fullSetShowJob?.cancel()
+        fullSetShowJob = scope.launch {
+            val bitmap = set.bitmap(second) ?: return@launch
+            val shown = frame
+            // Only if nothing closer (an exact picture) arrived meanwhile.
+            if (shown == null || abs(second * 1000L - wantedMs) <= abs(shown.positionMs - wantedMs)) {
+                frame = SeekPreviewFrame(second * 1000L, bitmap)
+                InAppLogger.debug(LogTag, "showing the saved picture at ${second}s for ${wantedMs / 1000}s")
+            }
+        }
+    }
+
     fun dispose() {
+        fullSet?.stop()
         disposed = true
         feed?.close()
         feed = null
@@ -452,9 +501,10 @@ internal fun bucketFor(positionMs: Long, durationMs: Long): Long {
 internal fun rememberSeekPreviewController(
     url: String?,
     headers: Map<String, String>,
+    contentKey: String? = null,
 ): SeekPreviewController? {
     val controller = remember(url, headers) {
-        url?.let { SeekPreviewController(it, headers) }
+        url?.let { SeekPreviewController(it, headers, contentKey) }
     }
     DisposableEffect(controller) {
         onDispose { controller?.dispose() }

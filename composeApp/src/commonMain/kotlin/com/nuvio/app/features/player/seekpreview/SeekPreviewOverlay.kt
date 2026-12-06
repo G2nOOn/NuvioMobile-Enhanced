@@ -33,13 +33,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.unit.sp
 import com.nuvio.app.core.ui.nuvioTypeScale
 import com.nuvio.app.features.player.formatPlaybackTime
 import kotlin.math.roundToInt
 
-private val PreviewWidth = 160.dp
-private val PreviewShape = RoundedCornerShape(10.dp)
+// Fork: Netflix-size on a 15 Pro Max held sideways (932 pt wide): about a quarter of the width.
+private val PreviewWidth = 256.dp
+private val PreviewShape = RoundedCornerShape(12.dp)
 private const val DefaultAspectRatio = 16f / 9f
 
 @Composable
@@ -49,7 +52,7 @@ internal fun SeekPreviewOverlay(
     positionMs: Long,
     durationMs: Long,
     modifier: Modifier = Modifier,
-    gap: Dp = 8.dp,
+    gap: Dp = 12.dp,
 ) {
     if (controller == null || durationMs <= 0L) return
     val visible = active && !controller.isUnavailable
@@ -63,19 +66,25 @@ internal fun SeekPreviewOverlay(
     LaunchedEffect(controller) {
         controller.warmUp(positionMs, durationMs)
     }
+    // Fork: a light tap when you start dragging.
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    LaunchedEffect(visible) {
+        if (visible) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+    }
 
     Layout(
         modifier = modifier,
         content = {
             AnimatedVisibility(
                 visible = visible,
+                // Fork: grows out of the scrub dot with a gentle spring; shrinks back into it.
                 enter = fadeIn(tween(120)) + scaleIn(
-                    initialScale = 0.9f,
+                    initialScale = 0.6f,
                     transformOrigin = TransformOrigin(0.5f, 1f),
-                    animationSpec = tween(120),
+                    animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 600f),
                 ),
                 exit = fadeOut(tween(160)) + scaleOut(
-                    targetScale = 0.9f,
+                    targetScale = 0.6f,
                     transformOrigin = TransformOrigin(0.5f, 1f),
                     animationSpec = tween(160),
                 ),
@@ -112,18 +121,26 @@ private fun SeekPreviewBubble(controller: SeekPreviewController, positionMs: Lon
         Box(
             modifier = Modifier
                 .size(width = PreviewWidth, height = PreviewWidth / aspectRatio)
+                .shadow(14.dp, PreviewShape, clip = false)
                 .clip(PreviewShape)
                 .background(Color.Black)
-                .border(1.5.dp, Color.White.copy(alpha = 0.9f), PreviewShape),
+                .border(1.dp, Color.White.copy(alpha = 0.16f), PreviewShape),
             contentAlignment = Alignment.Center,
         ) {
             if (frame != null) {
-                Image(
-                    bitmap = frame.bitmap,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.matchParentSize(),
-                )
+                // Fork: each new picture fades in over the last (no flicker, no blank frame).
+                androidx.compose.animation.Crossfade(
+                    targetState = frame,
+                    animationSpec = tween(80),
+                    label = "fork_seek_preview_frame",
+                ) { shown ->
+                    Image(
+                        bitmap = shown.bitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             } else {
                 CircularProgressIndicator(
                     color = Color.White.copy(alpha = 0.8f),
@@ -132,17 +149,18 @@ private fun SeekPreviewBubble(controller: SeekPreviewController, positionMs: Lon
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(
             text = formatPlaybackTime(positionMs),
             style = MaterialTheme.nuvioTypeScale.labelSm.copy(
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum", // digits that don't wiggle
             ),
             color = Color.White,
             modifier = Modifier
-                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
-                .padding(horizontal = 8.dp, vertical = 2.dp),
+                .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 10.dp, vertical = 3.dp),
         )
     }
 }

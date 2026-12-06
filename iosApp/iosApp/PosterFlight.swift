@@ -234,6 +234,9 @@ final class PosterFlightAnimator {
                 } else {
                     self.log("open: page hadn't drawn yet, bottom melting into the default dark (may change when it lands)")
                 }
+                // The page often works its colour out a moment later (Dominant colour): follow it
+                // during the glide instead of jumping when the poster lands.
+                self.followMelt(melt, holder: holder, from: reported, checksLeft: 4)
             }
         }
         removeOverlayLater(container)
@@ -413,14 +416,31 @@ final class PosterFlightAnimator {
         return melt
     }
 
+    /// Re-reads the page's colour a few times during the glide and eases the fade to it if it changed.
+    private func followMelt(_ melt: UIView, holder: UIView, from last: PosterFlightMelt?, checksLeft: Int) {
+        guard checksLeft > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + openDuration * 0.15) { [weak self] in
+            guard let self, holder.superview != nil else { return }
+            let now = PosterFlight.shared.pageMelt()
+            if let now, last == nil || abs(now.red - last!.red) + abs(now.green - last!.green) + abs(now.blue - last!.blue) > 0.01 {
+                self.paintMelt(melt, with: now, animated: true)
+                self.log("open: page colour changed during the glide, fade eased to rgb(\(Int(now.red * 255)), \(Int(now.green * 255)), \(Int(now.blue * 255)))")
+                self.followMelt(melt, holder: holder, from: now, checksLeft: checksLeft - 1)
+            } else {
+                self.followMelt(melt, holder: holder, from: last, checksLeft: checksLeft - 1)
+            }
+        }
+    }
+
     /// Same stops as ForkPosterTop's fade, in the page's colour (or the default dark).
-    private func paintMelt(_ melt: UIView, with reported: PosterFlightMelt?) {
+    private func paintMelt(_ melt: UIView, with reported: PosterFlightMelt?, animated: Bool = false) {
         guard let gradient = melt.layer as? CAGradientLayer else { return }
         let color = reported.map {
             UIColor(red: CGFloat($0.red), green: CGFloat($0.green), blue: CGFloat($0.blue), alpha: 1)
         } ?? pageBackground
         let start = reported.map { NSNumber(value: $0.start) } ?? NSNumber(value: 0.86)
         let mid = reported.map { NSNumber(value: $0.strong) } ?? NSNumber(value: 0.95)
+        let oldColors = gradient.colors
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         gradient.colors = [
@@ -431,6 +451,13 @@ final class PosterFlightAnimator {
             color.cgColor,
         ]
         gradient.locations = [0, 0.12, start, mid, 1]
+        if animated, let oldColors {
+            let ease = CABasicAnimation(keyPath: "colors")
+            ease.fromValue = oldColors
+            ease.toValue = gradient.colors
+            ease.duration = 0.18
+            gradient.add(ease, forKey: "melt-colour")
+        }
         CATransaction.commit()
     }
 

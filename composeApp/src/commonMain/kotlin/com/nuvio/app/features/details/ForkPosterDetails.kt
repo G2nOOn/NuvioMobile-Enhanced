@@ -209,7 +209,9 @@ private fun rememberPosterPageColor(url: String?): Color {
     val dominantEnabled = settings.backgroundMode == MetaScreenBackgroundMode.DominantColor && url != null
     val dominant = com.nuvio.app.core.ui.rememberArtworkDominantColor(url, enabled = dominantEnabled)
     val background = MaterialTheme.colorScheme.background
-    return if (dominantEnabled && dominant != null) background.blendWith(dominant, 0.42f) else background
+    val target = if (dominantEnabled && dominant != null) background.blendWith(dominant, 0.42f) else background
+    // Eases in when the colour is worked out a moment after the page opens (instead of a jump).
+    return androidx.compose.animation.animateColorAsState(target, tween(320), label = "fork_page_colour").value
 }
 
 private fun Color.blendWith(target: Color, fraction: Float): Color = Color(

@@ -169,14 +169,27 @@ internal object DetailsWarmup {
      * Fork: the picture for the poster glide. The sharp copy if it's already in memory (opened
      * before), otherwise the tapped poster's own file decoded at full size (usually from disk).
      */
-    internal suspend fun loadFlightPicture(): Pair<coil3.Image, String>? {
-        val poster = tappedPoster ?: return null
-        val context = imageContext ?: return null
+    internal suspend fun loadFlightPicture(poster: Pair<String, String?>?): Pair<coil3.Image?, String> {
+        // Passed in from the tap: the page takes (and clears) the tapped link the moment it opens,
+        // which is before this runs. (Reading it here is why every glide fell back to a photo.)
+        poster ?: return null to "no tapped poster link"
+        val context = imageContext ?: return null to "no image loader yet"
         val loader = SingletonImageLoader.get(context)
         sharpInMemory(poster.first, poster.second)?.let { return it to "sharp copy already in memory" }
-        val result = loader.execute(forkFlyPosterRequest(context, poster.first, poster.second))
-        val image = (result as? coil3.request.SuccessResult)?.image ?: return null
-        return image to "poster file from ${result.dataSource}"
+        // 1. The poster's own file at full size; 2. else the card's copy (the same request the page
+        // draws first, so it's in memory and always works, just smaller).
+        val problems = mutableListOf<String>()
+        for ((label, request) in listOf(
+            "poster file" to forkFlyPosterRequest(context, poster.first, poster.second),
+            "card copy" to forkPosterRequest(context, poster.first, poster.second),
+        )) {
+            when (val result = loader.execute(request)) {
+                is coil3.request.SuccessResult -> return result.image to
+                    "$label from ${result.dataSource}${if (problems.isEmpty()) "" else " (${problems.joinToString()})"}"
+                is coil3.request.ErrorResult -> problems += "$label failed: ${errorText(result.throwable)}"
+            }
+        }
+        return null to problems.joinToString()
     }
 
     /** The full picture's sharp copy, only if it's already in memory (never downloads). */
@@ -189,6 +202,9 @@ internal object DetailsWarmup {
 
     /** The tapped poster's fallback link (the original before a custom poster link). */
     internal fun tappedFallback(): String? = tappedPoster?.second
+
+    /** The tapped poster (link, fallback) right now, for work that runs after the page opens. */
+    internal fun tappedPosterNow(): Pair<String, String?>? = tappedPoster
 
     internal fun prefetchSharpPoster() {
         val poster = tappedPoster ?: return

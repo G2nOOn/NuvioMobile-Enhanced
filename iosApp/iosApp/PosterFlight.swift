@@ -108,7 +108,8 @@ final class PosterFlightAnimator {
     private func waitForPicture(flight: Flight, asked: CFTimeInterval, attempt: Int, done: @escaping (UIImage?) -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.034 : 0.016)) {
             let picture = PosterFlight.shared.flightPicture(cardImageUrl: flight.cardImageURL) as? UIImage
-            if picture != nil || attempt >= 10 {
+            // Stop waiting as soon as it's ready, or as soon as loading it has failed.
+            if picture != nil || attempt >= 10 || PosterFlight.shared.flightPictureFailed(cardImageUrl: flight.cardImageURL) {
                 done(picture)
             } else {
                 self.waitForPicture(flight: flight, asked: asked, attempt: attempt + 1, done: done)

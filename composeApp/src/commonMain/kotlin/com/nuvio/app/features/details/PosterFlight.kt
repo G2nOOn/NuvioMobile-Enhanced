@@ -101,6 +101,10 @@ object PosterFlight {
     /** The picture for the planned glide, or null while it's still loading (Swift waits a little). */
     fun flightPicture(cardImageUrl: String): Any? = flightPicture.takeIf { flightPictureFor == cardImageUrl }
 
+    /** True once loading the picture for this card has failed: Swift stops waiting and photographs. */
+    private var flightPictureFailedFor: String? = null
+    fun flightPictureFailed(cardImageUrl: String): Boolean = flightPictureFailedFor == cardImageUrl
+
     /**
      * The sharpest picture for flying back into a card: the sharp copy the page shows, if it's in
      * memory, else the picture the glide flew in with. Null: Swift photographs the screen instead.
@@ -177,22 +181,40 @@ object PosterFlight {
                 // The real picture for the glide (Swift waits up to ~0.2 s for it, else photographs).
                 flightPicture = null
                 flightPictureFor = null
+                flightPictureFailedFor = null
                 val mark = TimeSource.Monotonic.markNow()
+                val tapped = DetailsWarmup.tappedPosterNow() // read now: the page clears it as it opens
                 ribbonScope.launch {
-                    val loaded = runCatching { DetailsWarmup.loadFlightPicture() }.getOrNull()
-                    val picture = loaded?.let {
+                    val loaded = try {
+                        DetailsWarmup.loadFlightPicture(tapped)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        null to "loading threw ${error::class.simpleName}: ${error.message}"
+                    }
+                    val image = loaded.first
+                    var convertProblem: String? = null
+                    val picture = image?.let {
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                            runCatching { posterFlightPlatformImage(it.first) }.getOrNull()
+                            try {
+                                posterFlightPlatformImage(it)
+                            } catch (error: Throwable) {
+                                convertProblem = "${error::class.simpleName}: ${error.message}"
+                                null
+                            }
                         }
                     }
                     if (picture != null) {
                         flightPicture = picture
                         flightPictureFor = cardImageUrl
+                    } else {
+                        flightPictureFailedFor = cardImageUrl
                     }
                     log(
                         "tap: real picture ${if (picture != null) "ready" else "NOT ready (will photograph the card)"} after " +
-                            "${mark.elapsedNow().inWholeMilliseconds} ms" +
-                            (loaded?.let { ": ${it.second}, ${it.first.width}x${it.first.height} px" } ?: ""),
+                            "${mark.elapsedNow().inWholeMilliseconds} ms: ${loaded.second}" +
+                            (image?.let { ", ${it.width}x${it.height} px" } ?: "") +
+                            (if (image != null && picture == null) ", turning it into an iPhone picture failed${convertProblem?.let { ": $it" } ?: " (no picture made)"}" else ""),
                     )
                 }
                 // If the page never opens (the title couldn't be found), show the ribbon again.

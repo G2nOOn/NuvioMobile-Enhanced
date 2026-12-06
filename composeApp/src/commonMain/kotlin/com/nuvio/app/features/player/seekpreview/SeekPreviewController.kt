@@ -118,6 +118,12 @@ internal class SeekPreviewController(
         null
     }
     private var fullSetShowJob: Job? = null
+    private var lastLoggedSavedSecond = -1
+
+    /** Fork: where the video is playing, so the whole-movie pictures are made around there first. */
+    fun playingAt(positionMs: Long) {
+        fullSet?.focus(positionMs)
+    }
 
     /** Fork: the player is on screen (not in the background). */
     var appActive: Boolean
@@ -387,7 +393,10 @@ internal class SeekPreviewController(
             // Only if nothing closer (an exact picture) arrived meanwhile.
             if (shown == null || abs(second * 1000L - wantedMs) <= abs(shown.positionMs - wantedMs)) {
                 frame = SeekPreviewFrame(second * 1000L, bitmap)
-                InAppLogger.debug(LogTag, "showing the saved picture at ${second}s for ${wantedMs / 1000}s")
+                if (second != lastLoggedSavedSecond) {
+                    lastLoggedSavedSecond = second
+                    InAppLogger.debug(LogTag, "showing the saved picture at ${second}s for ${wantedMs / 1000}s")
+                }
             }
         }
     }

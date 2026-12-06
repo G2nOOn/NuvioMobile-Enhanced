@@ -38,7 +38,13 @@ private const val WorkerGiveUpAfterFailures = 6
 private const val MaxTotalBytes = 1_500L * 1024 * 1024
 private const val NoLinkKeepMs = 24L * 60 * 60 * 1000
 private const val PausePollMs = 700L
-private const val ProgressLogEvery = 60
+private const val ProgressLogEvery = 20
+
+/** How far the playhead must move before the order is re-planned around it. */
+private const val RefocusAfterS = 60
+
+/** A saved picture further than this from the finger isn't shown (it would be the wrong scene). */
+private const val MaxSavedDistanceS = 20
 private const val Tag = "Player/SeekPreview/Full"
 
 /**
@@ -72,7 +78,12 @@ internal class SeekPreviewFullSet(
     private val queueLock = Mutex()
     private var queue: Iterator<Int> = emptyList<Int>().iterator()
     private var planned = 0
-    private var passEnds = IntArray(0)
+    private var durationS = 0
+    private var planAnchorS = 0
+    private val inFlight = HashSet<Int>()
+
+    @Volatile
+    private var wantedAnchorS = -1
     private var job: Job? = null
     private var made = 0
     private var skippedErrors = 0
@@ -92,10 +103,12 @@ internal class SeekPreviewFullSet(
 
     fun start(durationMs: Long, anchorMs: Long) {
         if (job != null || durationMs <= 0L) return
-        val durationS = (durationMs / 1000L).toInt()
+        durationS = (durationMs / 1000L).toInt()
         loadExisting()
         scope.launch(Dispatchers.IO) { cleanUp(keep = setId) }
-        val plan = plan(durationS, (anchorMs / 1000L).toInt())
+        // A resume jump can arrive before the length is known; start there if so.
+        planAnchorS = wantedAnchorS.takeIf { it >= 0 } ?: (anchorMs / 1000L).toInt()
+        val plan = plan(durationS, planAnchorS)
         planned = plan.size
         queue = plan.filter { it !in available }.iterator()
         writeMeta(durationS)
@@ -118,11 +131,23 @@ internal class SeekPreviewFullSet(
         job = null
     }
 
-    /** The closest second with a picture to [positionMs], or null. */
+    /**
+     * Where the video is playing now. When it has moved a minute or more from where the order was
+     * planned (resume, a jump, or just watching on), the next pictures are made around here first.
+     */
+    fun focus(positionMs: Long) {
+        if (closed) return
+        val second = (positionMs / 1000L).toInt()
+        if (abs(second - planAnchorS) < RefocusAfterS || abs(second - wantedAnchorS) < RefocusAfterS) return
+        wantedAnchorS = second
+        InAppLogger.info(Tag, "playing at ${second}s: making pictures around there first (${available.size}/$planned)")
+    }
+
+    /** The closest second with a picture to [positionMs] (within 20 s), or null. */
     fun nearestSecond(positionMs: Long): Int? {
         if (available.isEmpty()) return null
         val snapped = ((positionMs / 1000L + FullSetStepS / 2) / FullSetStepS * FullSetStepS).toInt()
-        for (step in 0..400) {
+        for (step in 0..(MaxSavedDistanceS / FullSetStepS)) {
             val up = snapped + step * FullSetStepS
             if (up in available) return up
             val down = snapped - step * FullSetStepS
@@ -162,8 +187,19 @@ internal class SeekPreviewFullSet(
                     InAppLogger.info(Tag, "carrying on (${available.size}/$planned)")
                     lastPause = null
                 }
-                val second = queueLock.withLock { if (queue.hasNext()) queue.next() else null } ?: break
-                if (second in available) continue
+                val second = queueLock.withLock {
+                    val wanted = wantedAnchorS
+                    if (wanted >= 0 && wanted != planAnchorS) {
+                        planAnchorS = wanted
+                        queue = plan(durationS, wanted).filter { it !in available && it !in inFlight }.iterator()
+                    }
+                    var next: Int? = null
+                    while (next == null && queue.hasNext()) {
+                        val candidate = queue.next()
+                        if (candidate !in available && candidate !in inFlight) next = candidate
+                    }
+                    next?.also { inFlight += it }
+                } ?: break
                 val mark = TimeSource.Monotonic.markNow()
                 val bytes = try {
                     withContext(workDispatcher) {
@@ -174,6 +210,7 @@ internal class SeekPreviewFullSet(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Throwable) {
+                    queueLock.withLock { inFlight -= second }
                     failures++
                     skippedErrors++
                     InAppLogger.warn(Tag, "worker $number: ${second}s failed after ${mark.elapsedNow().inWholeMilliseconds} ms: ${error.message}")
@@ -183,6 +220,7 @@ internal class SeekPreviewFullSet(
                     }
                     continue
                 }
+                queueLock.withLock { inFlight -= second }
                 if (bytes == null) {
                     InAppLogger.warn(Tag, "worker $number: this platform can't save pictures, stopping")
                     return
@@ -219,12 +257,11 @@ internal class SeekPreviewFullSet(
 
     private fun logProgress() {
         val have = available.size
-        val passIndex = passEnds.indexOfFirst { have == it }
-        if (passIndex >= 0) {
-            val name = listOf("around where you are", "every minute", "every 30 s", "every 10 s").getOrElse(passIndex) { "pass" }
-            InAppLogger.info(Tag, "pass done: $name ($have/$planned, ${started.elapsedNow().inWholeSeconds} s)")
-        } else if (made % ProgressLogEvery == 0) {
-            InAppLogger.info(Tag, "progress: $have/$planned pictures, ${started.elapsedNow().inWholeSeconds} s")
+        if (made % ProgressLogEvery == 0) {
+            InAppLogger.info(
+                Tag,
+                "progress: $have/$planned pictures, ${started.elapsedNow().inWholeSeconds} s, centred on ${planAnchorS}s",
+            )
         }
     }
 
@@ -252,13 +289,11 @@ internal class SeekPreviewFullSet(
         val grid = (0..last step FullSetStepS).toList()
         val anchor = (anchorS / FullSetStepS) * FullSetStepS
         val ordered = LinkedHashSet<Int>()
-        val ends = IntArray(4)
         fun add(list: List<Int>) = list.sortedBy { abs(it - anchor) }.forEach { ordered += it }
-        add(grid.filter { abs(it - anchor) <= 120 }); ends[0] = ordered.size
-        add(grid.filter { it % 60 == 0 }); ends[1] = ordered.size
-        add(grid.filter { it % 30 == 0 }); ends[2] = ordered.size
-        add(grid); ends[3] = ordered.size
-        passEnds = ends
+        add(grid.filter { abs(it - anchor) <= 120 })
+        add(grid.filter { it % 60 == 0 })
+        add(grid.filter { it % 30 == 0 })
+        add(grid)
         return ordered.toList()
     }
 

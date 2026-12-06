@@ -531,6 +531,11 @@ private fun PlayerScreenRuntime.RenderPlayerControls(
     LaunchedEffect(seekPreview, seekPreviewHasDuration) {
         if (seekPreviewHasDuration) seekPreview?.warmUpFeed(playbackSnapshot.positionMs, playbackSnapshot.durationMs)
     }
+    // Fork: re-centre the background pictures when playback moves (resume, a jump, or watching on).
+    val seekPreviewPlayingHalfMinute by remember(seekPreview) { derivedStateOf { playbackSnapshot.positionMs / 30_000L } }
+    LaunchedEffect(seekPreview, seekPreviewPlayingHalfMinute) {
+        seekPreview?.playingAt(playbackSnapshot.positionMs)
+    }
     LaunchedEffect(seekPreview, playbackSnapshot.isLoading) {
         seekPreview?.playbackBuffering = playbackSnapshot.isLoading
     }

@@ -52,14 +52,74 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
         lock.lock()
         defer { lock.unlock() }
         lastErrorMessage = nil
+        lastTimingNote = nil
         guard !abortFlag.isSet else {
             lastErrorMessage = "cancelled"
             return nil
         }
+        let callStart = Date()
+        let opensNow = formatContext == nil
         guard openIfNeeded(), let formatContext, let codecContext else {
             lastErrorMessage = openErrorMessage ?? "stream could not be opened"
             return nil
         }
+        let afterOpen = Date()
+        let bytesBefore = formatContext.pointee.pb?.pointee.bytes_read ?? 0
+        let result = makeJpeg(
+            formatContext: formatContext,
+            codecContext: codecContext,
+            positionMs: positionMs,
+            maxWidth: maxWidth
+        )
+        // Fork: per-picture timings for the debug log (connect only when it happened in this call).
+        let bytesAfter = self.formatContext?.pointee.pb?.pointee.bytes_read ?? bytesBefore
+        var parts: [String] = []
+        if opensNow { parts.append("connect \(Self.ms(callStart, afterOpen)) ms") }
+        parts.append(contentsOf: stepTimings)
+        parts.append("\(max(0, bytesAfter - bytesBefore) / 1024) KB downloaded")
+        parts.append(usingDirectLink ? "TorBox direct" : "normal link")
+        lastTimingNote = parts.joined(separator: ", ")
+        stepTimings = []
+        // Fork: a direct link can expire (signed CDN address); forget it so the next picture
+        // reopens and looks it up again instead of failing over and over.
+        if result == nil, usingDirectLink, let error = lastErrorMessage,
+           error.contains("403") || error.contains("404") || error.contains("410") {
+            InAppLogBridge.shared.warn(
+                tag: "Player/SeekPreview/Link",
+                message: "direct link stopped working (\(error)); will look it up again"
+            )
+            SeekPreviewLinkResolver.shared.forget(url)
+            releaseResources()
+            didAttemptOpen = false
+        }
+        return result
+    }
+
+    private var stepTimings: [String] = []
+    private var lastTimingNote: String?
+    /// Fork: the address actually opened (the direct TorBox one when the link redirects there).
+    private var inputURL: String?
+    private var usingDirectLink = false
+    /// Fork: at most this much per request (instead of "the rest of the file").
+    private static let requestSizeBytes = "1048576"
+
+    private static func ms(_ from: Date, _ to: Date) -> Int {
+        Int((to.timeIntervalSince(from) * 1000).rounded())
+    }
+
+    func lastTimings() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastTimingNote
+    }
+
+    private func makeJpeg(
+        formatContext: UnsafeMutablePointer<AVFormatContext>,
+        codecContext: UnsafeMutablePointer<AVCodecContext>,
+        positionMs: Int64,
+        maxWidth: Int32
+    ) -> Data? {
+        let decodeStart = Date()
         var decoded = decodeKeyframe(
             formatContext: formatContext,
             codecContext: codecContext,
@@ -77,6 +137,8 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
                 )
             }
         }
+        let afterDecode = Date()
+        stepTimings.append("jump+read+decode \(Self.ms(decodeStart, afterDecode)) ms")
         guard let decodedFrame = decoded else { return nil }
         // Video-chip frames live in GPU memory; copy them out (small) before shrinking.
         guard let frame = softwareCopy(of: decodedFrame) else {
@@ -85,9 +147,12 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             lastErrorMessage = lastErrorMessage ?? "video chip frame could not be copied"
             return nil
         }
+        let afterCopy = Date()
+        if usingHardware { stepTimings.append("copy \(Self.ms(afterDecode, afterCopy)) ms") }
         var framePointer: UnsafeMutablePointer<AVFrame>? = frame
         defer { av_frame_free(&framePointer) }
         let encoded = autoreleasepool { jpegData(from: frame, maxWidth: max(16, Int(maxWidth))) }
+        stepTimings.append("shrink+jpeg \(Self.ms(afterCopy, Date())) ms")
         guard let data = encoded else {
             lastErrorMessage = lastErrorMessage ?? "frame conversion failed"
             return nil
@@ -126,8 +191,24 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
         if didAttemptOpen { return false }
         didAttemptOpen = true
 
+        // Fork: FFmpeg goes back to the original link (Torrentio/Comet) on every jump and gets
+        // forwarded to TorBox again. Ask once where the file lives and open that directly.
+        let direct = SeekPreviewLinkResolver.shared.directURL(for: url, headers: headers)
+        inputURL = direct ?? url
+        usingDirectLink = direct != nil
+
         var openResult: Int32 = 0
         var openedContext = openInput(format: nil, result: &openResult)
+        if openedContext == nil, usingDirectLink, !abortFlag.isSet {
+            InAppLogBridge.shared.warn(
+                tag: "Player/SeekPreview/Link",
+                message: "direct link didn't open (\(Self.describe(openResult))); using the normal link"
+            )
+            SeekPreviewLinkResolver.shared.forget(url)
+            inputURL = url
+            usingDirectLink = false
+            openedContext = openInput(format: nil, result: &openResult)
+        }
         if openedContext == nil, !abortFlag.isSet, let hls = av_find_input_format("hls") {
             openedContext = openInput(format: hls, result: &openResult)
         }
@@ -270,6 +351,10 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
         var options: OpaquePointer?
         defer { av_dict_free(&options) }
         _ = av_dict_set(&options, "rw_timeout", Self.ioTimeoutMicroseconds, 0)
+        // Fork: ask for 1 MB at a time instead of "the rest of the file" (a picture needs a few
+        // hundred KB; the rest used to be streamed and thrown away), on one kept-open connection.
+        _ = av_dict_set(&options, "request_size", Self.requestSizeBytes, 0)
+        _ = av_dict_set(&options, "multiple_requests", "1", 0)
         _ = av_dict_set(&options, "extension_picky", "0", 0)
         _ = av_dict_set(&options, "allowed_extensions", "ALL", 0)
         _ = av_dict_set(&options, "allowed_segment_extensions", "ALL", 0)
@@ -291,10 +376,11 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
     }
 
     private func inputPath() -> String {
-        if let parsed = URL(string: url), parsed.isFileURL {
+        let address = inputURL ?? url
+        if let parsed = URL(string: address), parsed.isFileURL {
             return parsed.path
         }
-        return url
+        return address
     }
 
     private func hasDecodableParameters(
@@ -540,6 +626,135 @@ private final class SeekPreviewAbortFlag {
         lock.lock()
         value = true
         lock.unlock()
+    }
+}
+
+// MARK: - Fork: resolve the addon link once
+
+/// Torrentio/Comet links forward ("302") to TorBox's server. FFmpeg goes back to the original link on
+/// every jump, so each seek-bar picture paid for two connections. This asks once where the file
+/// really is (headers only, the body is cancelled) and shares the answer between picture-makers for
+/// 30 minutes. Only server names are logged: the links contain the TorBox key.
+final class SeekPreviewLinkResolver {
+    static let shared = SeekPreviewLinkResolver()
+    private static let lifetime: TimeInterval = 30 * 60
+    private let lock = NSLock()
+    private var cache: [String: (direct: String?, at: Date)] = [:]
+
+    /// The direct address [original] forwards to, or nil when it doesn't forward (or the check failed).
+    func directURL(for original: String, headers: [String: String]) -> String? {
+        guard let originalURL = URL(string: original),
+              let scheme = originalURL.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+            return nil
+        }
+        // One check at a time: the other picture-makers wait here and reuse the answer.
+        lock.lock()
+        defer { lock.unlock() }
+        if let hit = cache[original], Date().timeIntervalSince(hit.at) < Self.lifetime {
+            return hit.direct
+        }
+        let started = Date()
+        let (finalURL, status) = Self.lookUp(originalURL, headers: headers)
+        let took = Int((Date().timeIntervalSince(started) * 1000).rounded())
+        let from = originalURL.host ?? "?"
+        var direct: String?
+        if let finalURL, finalURL.absoluteString != original, finalURL.host != nil {
+            direct = finalURL.absoluteString
+        }
+        cache[original] = (direct, Date())
+        if let direct, let to = URL(string: direct)?.host {
+            InAppLogBridge.shared.info(
+                tag: "Player/SeekPreview/Link",
+                message: "link resolved once in \(took) ms: \(from) -> \(to) direct (every picture skips \(from))"
+            )
+        } else if finalURL != nil {
+            InAppLogBridge.shared.info(
+                tag: "Player/SeekPreview/Link",
+                message: "link checked in \(took) ms: \(from) serves the file itself (nothing to skip)"
+            )
+        } else {
+            InAppLogBridge.shared.warn(
+                tag: "Player/SeekPreview/Link",
+                message: "link check failed after \(took) ms (\(status)); using the normal link"
+            )
+        }
+        return direct
+    }
+
+    func forget(_ original: String) {
+        lock.lock()
+        cache[original] = nil
+        lock.unlock()
+    }
+
+    private static func lookUp(_ url: URL, headers: [String: String]) -> (URL?, String) {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 8)
+        request.httpMethod = "GET"
+        for (name, value) in headers {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+        let catcher = SeekPreviewResponseCatcher()
+        let session = URLSession(configuration: .ephemeral, delegate: catcher, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        session.dataTask(with: request).resume()
+        guard catcher.done.wait(timeout: .now() + 9) == .success else { return (nil, "timed out") }
+        guard let response = catcher.response as? HTTPURLResponse else {
+            return (nil, catcher.errorText ?? "no answer")
+        }
+        guard (200..<300).contains(response.statusCode) else { return (nil, "HTTP \(response.statusCode)") }
+        return (response.url, "HTTP \(response.statusCode)")
+    }
+}
+
+/// Takes the first response's headers (after any forwarding) and cancels the body.
+private final class SeekPreviewResponseCatcher: NSObject, URLSessionDataDelegate {
+    let done = DispatchSemaphore(value: 0)
+    private let stateLock = NSLock()
+    private var signalled = false
+    private var caughtResponse: URLResponse?
+    private var caughtError: String?
+
+    var response: URLResponse? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return caughtResponse
+    }
+
+    var errorText: String? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return caughtError
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        stateLock.lock()
+        caughtResponse = response
+        stateLock.unlock()
+        completionHandler(.cancel)
+        finish()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            stateLock.lock()
+            if caughtResponse == nil { caughtError = error.localizedDescription }
+            stateLock.unlock()
+        }
+        finish()
+    }
+
+    private func finish() {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        guard !signalled else { return }
+        signalled = true
+        done.signal()
     }
 }
 

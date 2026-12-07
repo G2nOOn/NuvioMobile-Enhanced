@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import com.nuvio.app.core.logging.InAppLogger
+import com.nuvio.app.core.ui.smooth.SmoothnessMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -204,8 +205,30 @@ internal class SeekPreviewController(
             }
         }
         if (frame != null) waitingLogged = false
+        // Fork: while the background picture-makers run they jump to the finger themselves, so the
+        // separate exact-picture reader (its own connection and decoder) stays off.
+        if (usesPictureMakersForFinger()) {
+            requests.value = null
+            return
+        }
         requests.value = bucket
         if (worker == null) worker = scope.launch { decodeRequests() }
+    }
+
+    private var fingerReaderNote: Boolean? = null
+
+    /** True when the picture-makers handle the finger; logs each switch between the two ways. */
+    private fun usesPictureMakersForFinger(): Boolean {
+        val viaSet = fullSet?.servesFinger() == true
+        if (fingerReaderNote != viaSet) {
+            fingerReaderNote = viaSet
+            InAppLogger.info(
+                LogTag,
+                if (viaSet) "exact-picture reader off: the background picture-makers handle the finger"
+                else "exact-picture reader on (background picture-makers not running here)",
+            )
+        }
+        return viaSet
     }
 
     fun warmUpFeed(positionMs: Long, durationMs: Long) {
@@ -235,6 +258,8 @@ internal class SeekPreviewController(
             }
             return
         }
+        // Fork: no separate reader to warm up while the background picture-makers run.
+        if (usesPictureMakersForFinger()) return
         releaseJob?.cancel()
         warmJob?.cancel()
         warmJob = scope.launch {
@@ -433,7 +458,7 @@ internal class SeekPreviewController(
             // Only if nothing closer (an exact picture) arrived meanwhile.
             if (shown == null || abs(second * 1000L - wantedMs) <= abs(shown.positionMs - wantedMs)) {
                 frame = SeekPreviewFrame(second * 1000L, bitmap)
-                if (second != lastLoggedSavedSecond) {
+                if (second != lastLoggedSavedSecond && SmoothnessMode.seekPreviewDebug) {
                     lastLoggedSavedSecond = second
                     val away = abs(second - wantedMs / 1000L)
                     InAppLogger.debug(

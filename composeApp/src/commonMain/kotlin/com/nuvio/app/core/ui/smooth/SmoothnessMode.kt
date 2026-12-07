@@ -17,6 +17,7 @@ object SmoothnessMode {
     private const val AutomaticKey = "fork_smoothness_mode_automatic"
     private const val SeekPreviewsMobileKey = "fork_seek_previews_mobile_v1"
     private const val MobileEssentialsKey = "fork_save_mobile_data_v2"
+    private const val SeekPreviewDebugKey = "fork_seek_preview_debug_v1"
 
     var userEnabled: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(UserEnabledKey) ?: false)
         private set
@@ -40,6 +41,20 @@ object SmoothnessMode {
      */
     var seekPreviewsOnMobile: Boolean by mutableStateOf(SmoothnessPlatform.loadBoolean(SeekPreviewsMobileKey) ?: false)
         private set
+
+    /**
+     * "Detailed seek-bar logs": per-picture timings and every finger/plan change in Debug Logs.
+     * On by default only in TEST builds; the short summary lines are always logged.
+     */
+    var seekPreviewDebug: Boolean by mutableStateOf(
+        SmoothnessPlatform.loadBoolean(SeekPreviewDebugKey) ?: com.nuvio.app.core.build.ForkBuildInfo.isTestBuild,
+    )
+        private set
+
+    fun updateSeekPreviewDebug(enabled: Boolean) {
+        seekPreviewDebug = enabled
+        SmoothnessPlatform.saveBoolean(SeekPreviewDebugKey, enabled)
+    }
 
     fun updateSeekPreviewsOnMobile(enabled: Boolean) {
         seekPreviewsOnMobile = enabled

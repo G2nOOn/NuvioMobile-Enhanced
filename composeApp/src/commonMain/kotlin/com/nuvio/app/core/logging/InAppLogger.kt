@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 private const val DEFAULT_MAX_LOG_LINES = 3_000
+private const val TEST_MAX_LOG_LINES = 10_000
 private const val MAX_LOG_MESSAGE_CHARS = 2_000
 
 internal expect fun currentInAppLogTimestamp(): String
@@ -33,9 +34,10 @@ data class InAppLogEntry(
  * headers, or account state are not written to disk.
  */
 object InAppLogger {
-    val maxRetainedEntries: Int = DEFAULT_MAX_LOG_LINES
+    // Fork: TEST builds keep 10,000 lines so a whole test session can be copied.
+    val maxRetainedEntries: Int = if (com.nuvio.app.core.build.ForkBuildInfo.isTestBuild) TEST_MAX_LOG_LINES else DEFAULT_MAX_LOG_LINES
 
-    private val maxLines = DEFAULT_MAX_LOG_LINES
+    private val maxLines = maxRetainedEntries
     private val _entries = MutableStateFlow<List<InAppLogEntry>>(emptyList())
     private val _lines = MutableStateFlow<List<String>>(emptyList())
 

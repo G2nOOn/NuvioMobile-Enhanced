@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -61,17 +62,29 @@ private const val WorkerStartStaggerMs = 1500L
 
 /** A saved picture further than this from the finger isn't shown (the loading circle instead). */
 private const val MaxShownDistanceS = 300
+
+/** Fork: the background grid while watching (one picture every 30 s across the movie)... */
+private const val BaseStepS = 30
+
+/** ...plus every 10 s this far each way around where you're playing or dragging. */
+private const val FineAroundS = 60
+
+/** Fork: with nothing to do, a picture-maker checks again this often, and hangs up after this long idle. */
+private const val IdlePollMs = 1_000L
+private const val IdleHangUpMs = 20_000L
 private const val Tag = "Player/SeekPreview/Full"
 
 /**
- * Fork: the whole movie's seek-bar pictures, made in the background (Netflix-style) and kept on the
+ * Fork: the movie's seek-bar pictures, made in the background (Netflix-style) and kept on the
  * phone as long as the app remembers the link for this movie/episode ("Reuse last link").
  *
- * Order: around where you are first (1 min each way), then one per 5 minutes, then one per minute over the whole bar, then
- * every 30 s, then every 10 s, each pass going outward from where you are. Three connections in
- * parallel, key frames only. Pauses while you drag, while the video buffers, in the background, in
- * Low Power Mode, when the phone is warm, and on mobile data (unless "Seek-bar previews on mobile
- * data" is on). Files on the phone are always allowed.
+ * While you watch: every 10 s for a minute around where you're playing, a whole-bar pass (every
+ * 5 minutes, then every minute) by 1-2 "sweeper" picture-makers, then every 30 s. Every 10 s around
+ * your finger when you drag. Up to 6 picture-makers (3 for 4K/HDR), 2 once the bar is covered unless
+ * you're dragging, half when warm, 1 when hot; they wait (and hang up) when there's nothing to do.
+ * Key frames only, decoded on the video chip. Pauses while the video buffers, in the background, in
+ * Low Power Mode, below 20% battery, when very hot, and on mobile data (unless "Seek-bar previews on
+ * mobile data" is on). Files on the phone are always allowed.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class SeekPreviewFullSet(
@@ -93,7 +106,6 @@ internal class SeekPreviewFullSet(
     private val workDispatcher = Dispatchers.IO.limitedParallelism(Workers)
     private val queueLock = Mutex()
     private var queue: Iterator<Int> = emptyList<Int>().iterator()
-    private var planned = 0
     private var durationS = 0
     private var planAnchorS = 0
     private val inFlight = HashSet<Int>()
@@ -105,7 +117,6 @@ internal class SeekPreviewFullSet(
     private var skippedErrors = 0
     private var started = TimeSource.Monotonic.markNow()
     private var lastPause: String? = null
-    private var finishedLogged = false
     private var describedVideo = false
 
     // Fork: the whole-bar pass (every 5 min, then every minute) handled by the "sweeper" workers.
@@ -116,6 +127,11 @@ internal class SeekPreviewFullSet(
     private var heavyVideo: Boolean? = null
     private var lastLimitNote: String? = null
     private var lastThermal = -1
+    private var caughtUpLogged = false
+    private var aliveWorkers = 0
+    private val failedSeconds = HashSet<Int>()
+    private var pictureMsTotal = 0L
+    private val verbose: Boolean get() = SmoothnessMode.seekPreviewDebug
 
     @Volatile
     var appActive = true
@@ -134,7 +150,6 @@ internal class SeekPreviewFullSet(
         // A resume jump can arrive before the length is known; start there if so.
         planAnchorS = wantedAnchorS.takeIf { it >= 0 } ?: (anchorMs / 1000L).toInt()
         val plan = plan(durationS, planAnchorS)
-        planned = plan.size
         queue = plan.filter { it !in available }.iterator()
         val sweep = sweepPlan(durationS, planAnchorS).filter { it !in available }
         sweepQueue = sweep.iterator()
@@ -143,12 +158,13 @@ internal class SeekPreviewFullSet(
         started = TimeSource.Monotonic.markNow()
         InAppLogger.info(
             Tag,
-            "set $setId: ${available.size}/$planned pictures already on the phone, " +
+            "set $setId: ${available.size} pictures already on the phone (${baseLine()}), " +
                 "${if (local) "file on the phone" else if (linkKey.isNotEmpty()) "kept while the link is remembered" else "no remembered link, kept 24 h"}; " +
-                "starting ${if (available.size >= planned) "nothing (complete)" else "up to $Workers workers at ${FullSetWidthPx}px"}; " +
-                "whole-bar pass ${if (covered) "already done" else "${sweep.size} pictures to go"}",
+                "up to $Workers picture-makers at ${FullSetWidthPx}px (they wait when there's nothing to do); " +
+                "whole-bar pass ${if (covered) "already done" else "${sweep.size} pictures to go"}; " +
+                "detailed logs ${if (verbose) "on" else "off"}",
         )
-        if (available.size >= planned) return
+        aliveWorkers = Workers
         job = scope.launch {
             repeat(Workers) { index ->
                 launch {
@@ -190,7 +206,7 @@ internal class SeekPreviewFullSet(
         val current = if (wantedAnchorS >= 0) wantedAnchorS else planAnchorS
         if (abs(second - current) < thresholdS) return false
         wantedAnchorS = second
-        InAppLogger.info(Tag, "$why at ${second}s: making pictures around there first (${available.size}/$planned)")
+        if (verbose) InAppLogger.debug(Tag, "$why at ${second}s: making pictures around there first (${available.size} saved)")
         return true
     }
 
@@ -223,22 +239,30 @@ internal class SeekPreviewFullSet(
         return bitmap
     }
 
+    /**
+     * Fork: true while the background picture-makers are running and able to work, so the separate
+     * "exact picture under the finger" reader can stay off (one connection and decoder fewer).
+     */
+    fun servesFinger(): Boolean =
+        job?.isActive == true && !closed && aliveWorkers > 0 && blockedReason() == null
+
     private suspend fun worker(number: Int) {
         var source: SeekPreviewFrameSource? = null
         var failures = 0
+        var idleSince: TimeSource.Monotonic.ValueTimeMark? = null
         try {
             while (scope.isActive && !closed) {
-                val reason = pauseReason(number)
+                val reason = pauseReason()
                 if (reason != null) {
                     if (reason != lastPause) {
                         lastPause = reason
-                        InAppLogger.info(Tag, "paused: $reason (${available.size}/$planned)")
+                        InAppLogger.info(Tag, "paused: $reason (${available.size} saved)")
                     }
                     delay(PausePollMs)
                     continue
                 }
                 if (lastPause != null) {
-                    InAppLogger.info(Tag, "carrying on (${available.size}/$planned)")
+                    InAppLogger.info(Tag, "carrying on (${available.size} saved)")
                     lastPause = null
                 }
                 // Fork: fewer picture-makers for 4K/HDR, once the bar is covered, and when the phone is warm.
@@ -253,7 +277,7 @@ internal class SeekPreviewFullSet(
                         var next: Int? = null
                         while (next == null && sweepQueue.hasNext()) {
                             val candidate = sweepQueue.next()
-                            if (candidate !in available && candidate !in inFlight) next = candidate
+                            if (isWanted(candidate)) next = candidate
                         }
                         if (next != null) {
                             inFlight += next
@@ -264,55 +288,89 @@ internal class SeekPreviewFullSet(
                             InAppLogger.info(
                                 Tag,
                                 "whole bar covered (a picture every minute) after ${started.elapsedNow().inWholeSeconds} s; " +
-                                    "${available.size}/$planned pictures",
+                                    "${available.size} saved",
                             )
                         }
                     }
                     val wanted = wantedAnchorS
                     if (wanted >= 0 && wanted != planAnchorS) {
                         planAnchorS = wanted
-                        queue = plan(durationS, wanted).filter { it !in available && it !in inFlight }.iterator()
+                        queue = plan(durationS, wanted).filter { isWanted(it) }.iterator()
                     }
                     var next: Int? = null
                     while (next == null && queue.hasNext()) {
                         val candidate = queue.next()
-                        if (candidate !in available && candidate !in inFlight) next = candidate
+                        if (isWanted(candidate)) next = candidate
                     }
                     next?.also { inFlight += it }
-                } ?: break
+                }
+                if (second == null) {
+                    // Fork: nothing to do; wait (a drag or watching on can add close-ups) instead of
+                    // stopping, and hang up the connection after a while so it costs nothing.
+                    if (!caughtUpLogged && inFlight.isEmpty()) {
+                        caughtUpLogged = true
+                        InAppLogger.info(
+                            Tag,
+                            "caught up after ${started.elapsedNow().inWholeSeconds} s: ${baseLine()}, " +
+                                "${available.size} saved in all${averageNote()}; waiting for drags",
+                        )
+                    }
+                    val idle = idleSince ?: TimeSource.Monotonic.markNow().also { idleSince = it }
+                    val open = source
+                    if (open != null && idle.elapsedNow().inWholeMilliseconds >= IdleHangUpMs) {
+                        closeSource(open)
+                        source = null
+                        if (verbose) InAppLogger.debug(Tag, "worker $number hung up (idle)")
+                    }
+                    delay(IdlePollMs)
+                    continue
+                }
+                idleSince = null
+                caughtUpLogged = false
                 val mark = TimeSource.Monotonic.markNow()
-                val bytes = try {
+                val result = try {
                     withContext(workDispatcher) {
                         val active = source ?: openSeekPreviewFrameSource(url, headers).also { source = it }
                             ?: throw IllegalStateException("no frame source for this stream")
-                        active.frameJpeg(second * 1000L, FullSetWidthPx)
+                        val jpeg = active.frameJpeg(second * 1000L, FullSetWidthPx)
+                        jpeg to active.lastTimings()
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Throwable) {
-                    queueLock.withLock { inFlight -= second }
+                    queueLock.withLock {
+                        inFlight -= second
+                        failedSeconds += second
+                    }
                     failures++
                     skippedErrors++
-                    InAppLogger.warn(Tag, "worker $number: ${second}s failed after ${mark.elapsedNow().inWholeMilliseconds} ms: ${error.message}")
+                    InAppLogger.warn(
+                        Tag,
+                        "worker $number: ${second}s failed after ${mark.elapsedNow().inWholeMilliseconds} ms: ${error.message}" +
+                            (source?.lastTimings()?.let { " [$it]" } ?: ""),
+                    )
                     if (failures >= WorkerGiveUpAfterFailures) {
                         InAppLogger.warn(Tag, "worker $number stopped after $failures failures in a row (stream may not allow jumping)")
                         return
                     }
                     continue
                 }
+                val bytes = result.first
                 queueLock.withLock { inFlight -= second }
                 if (bytes == null) {
                     InAppLogger.warn(Tag, "worker $number: this platform can't save pictures, stopping")
                     return
                 }
                 failures = 0
+                val tookMs = mark.elapsedNow().inWholeMilliseconds
                 if (!describedVideo) {
                     describedVideo = true
                     val description = source?.describe()
                     heavyVideo = isHeavyVideo(description)
                     InAppLogger.info(
                         Tag,
-                        "video: ${description ?: "unknown"}; first picture ${bytes.size / 1024} KB; " +
+                        "video: ${description ?: "unknown"}; first picture ${bytes.size / 1024} KB in $tookMs ms" +
+                            (result.second?.let { " [$it]" } ?: "") + "; " +
                             if (heavyVideo == true) "4K/HDR, so at most $HeavyVideoWorkers picture-makers" else "up to $Workers picture-makers",
                     )
                 }
@@ -322,47 +380,58 @@ internal class SeekPreviewFullSet(
                 }
                 available += second
                 made++
-                InAppLogger.debug(
-                    Tag,
-                    "worker $number${if (sweeper) " (whole bar)" else ""}: ${second}s in ${mark.elapsedNow().inWholeMilliseconds} ms, ${bytes.size / 1024} KB",
-                )
+                pictureMsTotal += tookMs
+                if (verbose) {
+                    InAppLogger.debug(
+                        Tag,
+                        "worker $number${if (sweeper) " (whole bar)" else ""}: ${second}s in $tookMs ms, ${bytes.size / 1024} KB" +
+                            (result.second?.let { " [$it]" } ?: ""),
+                    )
+                }
                 logProgress()
             }
         } finally {
-            source?.let { active ->
-                runCatching { active.cancel() }
-                runCatching { withContext(workDispatcher) { active.close() } }
-            }
-            if (!finishedLogged && !closed && queue.hasNext().not() && available.size >= planned - skippedErrors) {
-                finishedLogged = true
-                InAppLogger.info(
-                    Tag,
-                    "complete: ${available.size}/$planned pictures in ${started.elapsedNow().inWholeSeconds} s " +
-                        "(${SeekPreviewDisk.sizeBytes(setId) / 1024 / 1024} MB, $skippedErrors failed)",
-                )
-            }
+            aliveWorkers--
+            source?.let { closeSource(it) }
         }
     }
 
+    /** Hangs up a picture-maker's connection, even while its coroutine is being cancelled. */
+    private suspend fun closeSource(active: SeekPreviewFrameSource) {
+        runCatching { active.cancel() }
+        runCatching { withContext(NonCancellable + workDispatcher) { active.close() } }
+    }
+
+    /** Not saved yet, not being made right now, and hasn't failed before. */
+    private fun isWanted(second: Int): Boolean =
+        second !in available && second !in inFlight && second !in failedSeconds
+
+    private fun baseLine(): String {
+        val grid = baseGrid(durationS)
+        return "every 30 s: ${grid.count { it in available }}/${grid.size}"
+    }
+
+    private fun averageNote(): String =
+        if (made > 0) ", ${pictureMsTotal / made} ms per picture on average" else ""
+
     private fun logProgress() {
-        val have = available.size
         if (made % ProgressLogEvery == 0) {
             InAppLogger.info(
                 Tag,
-                "progress: $have/$planned pictures, ${started.elapsedNow().inWholeSeconds} s, centred on ${planAnchorS}s",
+                "progress: ${available.size} saved (${baseLine()}), ${started.elapsedNow().inWholeSeconds} s" +
+                    "${averageNote()}, centred on ${planAnchorS}s",
             )
         }
     }
 
-    /**
-     * Why worker [number] should wait right now, or null to carry on. When the phone is warm
-     * (iOS "serious"), only worker 1 keeps going, slowly, instead of everything stopping: video
-     * playback itself often makes the phone warm, and stopping then meant no pictures at all.
-     */
-    private fun pauseReason(@Suppress("UNUSED_PARAMETER") number: Int): String? = when {
-        isBuffering() -> "the video is buffering"
+    /** Why all picture-makers should wait right now, or null to carry on (warmth is in [workerLimit]). */
+    private fun pauseReason(): String? = if (isBuffering()) "the video is buffering" else blockedReason()
+
+    /** Reasons the picture-makers stay off for a while (not just a moment of buffering). */
+    private fun blockedReason(): String? = when {
         !appActive -> "app in the background"
         SmoothnessMode.deviceReason == SmoothnessReason.LowPower -> "Low Power Mode"
+        seekPreviewBatteryLow() -> "battery below 20% (not charging)"
         seekPreviewThermalLevel() >= 3 -> "the phone is very hot"
         !local && !DownloadNetworkGuard.transportState.value && !SmoothnessMode.seekPreviewsOnMobile -> "on mobile data (toggle off)"
         else -> null
@@ -426,22 +495,26 @@ internal class SeekPreviewFullSet(
     }
 
     /**
-     * Around where you are (1 min each way), then every 5 minutes, every minute, every 30 s, every 10 s; each pass
-     * from where you are outward.
+     * Fork: every 10 s for a minute each way around [anchorS] (where you're playing or dragging), then
+     * the 30-s background grid: every 5 minutes, every minute, every 30 s, each outward from [anchorS].
+     * 10-s pictures elsewhere are only made when you drag there (a third of the work of a full 10-s set).
      */
     private fun plan(durationS: Int, anchorS: Int): List<Int> {
-        val last = (durationS - 2).coerceAtLeast(0)
-        val grid = (0..last step FullSetStepS).toList()
+        val grid = fullGrid(durationS)
         val anchor = (anchorS / FullSetStepS) * FullSetStepS
         val ordered = LinkedHashSet<Int>()
         fun add(list: List<Int>) = list.sortedBy { abs(it - anchor) }.forEach { ordered += it }
-        add(grid.filter { abs(it - anchor) <= 60 })
+        add(grid.filter { abs(it - anchor) <= FineAroundS })
         add(grid.filter { it % 300 == 0 })
         add(grid.filter { it % 60 == 0 })
-        add(grid.filter { it % 30 == 0 })
-        add(grid)
+        add(grid.filter { it % BaseStepS == 0 })
         return ordered.toList()
     }
+
+    private fun fullGrid(durationS: Int): List<Int> =
+        (0..(durationS - 2).coerceAtLeast(0) step FullSetStepS).toList()
+
+    private fun baseGrid(durationS: Int): List<Int> = fullGrid(durationS).filter { it % BaseStepS == 0 }
 
     private fun loadExisting() {
         SeekPreviewDisk.list(setId).forEach { name ->

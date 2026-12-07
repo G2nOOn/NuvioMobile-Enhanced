@@ -50,9 +50,10 @@ import nuvio.composeapp.generated.resources.settings_advanced_debugging_no_filte
 import nuvio.composeapp.generated.resources.settings_advanced_debugging_showing_logs
 import nuvio.composeapp.generated.resources.settings_advanced_section_debugging
 import org.jetbrains.compose.resources.stringResource
+import com.nuvio.app.core.build.ForkBuildInfo
 
 private const val ALL_FILTER_VALUE = "__all__"
-private const val MAX_DISPLAYED_LOG_LINES = 500
+private val MAX_DISPLAYED_LOG_LINES = if (ForkBuildInfo.isTestBuild) 2_000 else 500
 private const val MAX_DISPLAYED_LINE_CHARS = 300
 
 internal fun LazyListScope.debugLogsSettingsContent(
@@ -90,7 +91,12 @@ private fun DebugLogsSection(isTablet: Boolean) {
         }
     }
     val displayedEntries = remember(filteredEntries) { filteredEntries.takeLast(MAX_DISPLAYED_LOG_LINES) }
-    val logText = remember(displayedEntries) { displayedEntries.joinToString(separator = "\n") { it.line } }
+    // Fork: TEST builds copy every kept line (not just the last 500); the on-screen view stays
+    // capped so the page doesn't lag.
+    val copiedEntries = remember(filteredEntries, displayedEntries) {
+        if (ForkBuildInfo.isTestBuild) filteredEntries else displayedEntries
+    }
+    val logText = remember(copiedEntries) { copiedEntries.joinToString(separator = "\n") { it.line } }
     val displayedText = remember(displayedEntries) {
         displayedEntries.joinToString(separator = "\n") { entry ->
             if (entry.line.length <= MAX_DISPLAYED_LINE_CHARS) entry.line else entry.line.take(MAX_DISPLAYED_LINE_CHARS) + "…"
@@ -121,9 +127,9 @@ private fun DebugLogsSection(isTablet: Boolean) {
                 title = stringResource(Res.string.settings_advanced_debugging_copy_logs),
                 description = stringResource(
                     Res.string.settings_advanced_debugging_copy_logs_description,
-                    displayedEntries.size,
+                    copiedEntries.size,
                 ),
-                enabled = displayedEntries.isNotEmpty(),
+                enabled = copiedEntries.isNotEmpty(),
                 isTablet = isTablet,
                 onClick = {
                     clipboardManager.setText(AnnotatedString(logText))

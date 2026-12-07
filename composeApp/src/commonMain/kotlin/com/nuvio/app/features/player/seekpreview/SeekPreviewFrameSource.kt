@@ -11,6 +11,9 @@ internal interface SeekPreviewFrameSource {
     /** Fork: what the video is (size, codec, HDR) for the debug log. */
     fun describe(): String? = null
 
+    /** Fork: timings of the last picture, for the debug log (null where not measured). */
+    fun lastTimings(): String? = null
+
     fun cancel() = Unit
 
     fun close()

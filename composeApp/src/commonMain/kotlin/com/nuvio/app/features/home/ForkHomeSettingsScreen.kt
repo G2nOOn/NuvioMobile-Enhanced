@@ -346,13 +346,25 @@ internal fun ForkHomeSettingsScreen(onBack: () -> Unit, page: Int = ForkSettings
                         SettingsGroupDivider(isTablet = isTablet)
                         SettingsSwitchRow(
                             title = "Seek-bar previews on mobile data",
-                            description = "On Wi-Fi the whole movie's seek-bar pictures are made in the background " +
-                                "(one every 10 seconds, like Netflix). On: mobile data too (it can use a lot of data).",
+                            description = "On Wi-Fi the seek-bar pictures are made in the background (one every " +
+                                "30 seconds, every 10 seconds near where you watch or drag). On: mobile data too.",
                             checked = SmoothnessMode.seekPreviewsOnMobile,
                             isTablet = isTablet,
                             onCheckedChange = { on ->
                                 SmoothnessMode.updateSeekPreviewsOnMobile(on)
                                 ForkHome.log("setting changed: seek-bar previews on mobile data ${if (on) "ON" else "off"}")
+                            },
+                        )
+                        SettingsGroupDivider(isTablet = isTablet)
+                        SettingsSwitchRow(
+                            title = "Detailed seek-bar logs",
+                            description = "Adds a timing for every seek-bar picture and each plan change to Debug Logs " +
+                                "(for fixing problems). Short summary lines are always kept.",
+                            checked = SmoothnessMode.seekPreviewDebug,
+                            isTablet = isTablet,
+                            onCheckedChange = { on ->
+                                SmoothnessMode.updateSeekPreviewDebug(on)
+                                ForkHome.log("setting changed: detailed seek-bar logs ${if (on) "ON" else "off"}")
                             },
                         )
                         SettingsGroupDivider(isTablet = isTablet)

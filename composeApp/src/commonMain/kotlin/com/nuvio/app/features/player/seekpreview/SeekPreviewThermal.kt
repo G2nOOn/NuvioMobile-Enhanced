@@ -13,3 +13,6 @@ internal fun thermalName(level: Int): String = when (level) {
     3 -> "very hot"
     else -> "unknown"
 }
+
+/** Fork: true when the battery is below 20% and not charging (the background pictures pause). */
+internal expect fun seekPreviewBatteryLow(): Boolean

@@ -50,10 +50,9 @@ import nuvio.composeapp.generated.resources.settings_advanced_debugging_no_filte
 import nuvio.composeapp.generated.resources.settings_advanced_debugging_showing_logs
 import nuvio.composeapp.generated.resources.settings_advanced_section_debugging
 import org.jetbrains.compose.resources.stringResource
-import com.nuvio.app.core.build.ForkBuildInfo
 
 private const val ALL_FILTER_VALUE = "__all__"
-private val MAX_DISPLAYED_LOG_LINES = if (ForkBuildInfo.isTestBuild) 2_000 else 500
+private const val MAX_DISPLAYED_LOG_LINES = 2_000
 private const val MAX_DISPLAYED_LINE_CHARS = 300
 
 internal fun LazyListScope.debugLogsSettingsContent(
@@ -91,12 +90,9 @@ private fun DebugLogsSection(isTablet: Boolean) {
         }
     }
     val displayedEntries = remember(filteredEntries) { filteredEntries.takeLast(MAX_DISPLAYED_LOG_LINES) }
-    // Fork: TEST builds copy every kept line (not just the last 500); the on-screen view stays
-    // capped so the page doesn't lag.
-    val copiedEntries = remember(filteredEntries, displayedEntries) {
-        if (ForkBuildInfo.isTestBuild) filteredEntries else displayedEntries
-    }
-    val logText = remember(copiedEntries) { copiedEntries.joinToString(separator = "\n") { it.line } }
+    // Fork: copy every kept line (not just the ones on screen); the on-screen view stays capped so
+    // the page doesn't lag.
+    val copiedEntries = filteredEntries
     val displayedText = remember(displayedEntries) {
         displayedEntries.joinToString(separator = "\n") { entry ->
             if (entry.line.length <= MAX_DISPLAYED_LINE_CHARS) entry.line else entry.line.take(MAX_DISPLAYED_LINE_CHARS) + "…"
@@ -132,7 +128,8 @@ private fun DebugLogsSection(isTablet: Boolean) {
                 enabled = copiedEntries.isNotEmpty(),
                 isTablet = isTablet,
                 onClick = {
-                    clipboardManager.setText(AnnotatedString(logText))
+                    // Built only when tapped: joining 10,000 lines on every new log line would waste work.
+                    clipboardManager.setText(AnnotatedString(copiedEntries.joinToString(separator = "\n") { it.line }))
                 },
             )
             SettingsGroupDivider(isTablet = isTablet)

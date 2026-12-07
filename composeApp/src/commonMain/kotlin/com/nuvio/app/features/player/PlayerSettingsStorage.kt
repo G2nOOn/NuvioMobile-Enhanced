@@ -23,6 +23,8 @@ internal expect object PlayerSettingsStorage {
     fun saveStreamAutoPlayFallbackStartupTimeoutSeconds(seconds: Int)
     fun loadShowPlayerLoadingStatus(): Boolean?
     fun saveShowPlayerLoadingStatus(enabled: Boolean)
+    fun loadShowLiveNetworkSpeed(): Boolean?
+    fun saveShowLiveNetworkSpeed(enabled: Boolean)
     fun loadPauseOverlayEnabled(): Boolean?
     fun savePauseOverlayEnabled(enabled: Boolean)
     fun loadShowParentalGuide(): Boolean?

@@ -1,6 +1,7 @@
 package com.nuvio.app.features.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.layout.onSizeChanged
@@ -44,6 +46,7 @@ internal fun BoxScope.PlayerPlaybackOverlays(
     onBackWithProgress: () -> Unit,
     openingLoadingMessage: String?,
     openingNetworkSpeed: String? = null,
+    liveNetworkSpeed: LiveNetworkSpeed? = null,
     p2pInitialLoadingProgress: Float?,
     showP2pRebufferStats: Boolean,
     p2pRebufferMessage: String?,
@@ -81,15 +84,30 @@ internal fun BoxScope.PlayerPlaybackOverlays(
     onDismissError: () -> Unit,
 ) {
     var skipHeightPx by remember { mutableIntStateOf(0) }
+    var speedHeightPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val anchorBottom = with(density) { PlayerEndTimeAnchor.topFromBottomPx.toDp() }
     val anchorEnd = with(density) { PlayerEndTimeAnchor.endFromRightPx.toDp() }
     val stackEnd = if (anchorEnd > 0.dp) anchorEnd else sliderEdgePadding
     val stackBottom = (if (anchorBottom > 0.dp) anchorBottom else overlayBottomPadding) + PlayerSkipButtonGap
+    val speedPillVisible = liveNetworkSpeed != null &&
+        controlsVisible &&
+        !playerControlsLocked &&
+        !showOpeningOverlay &&
+        errorMessage == null
+    val speedLift by animateDpAsState(
+        targetValue = if (speedPillVisible && speedHeightPx > 0) {
+            with(density) { speedHeightPx.toDp() } + PlayerSkipButtonGap
+        } else {
+            0.dp
+        },
+        label = "playerLiveSpeedLift",
+    )
+    val skipBottom = stackBottom + speedLift
     val cardBottom = if (skipHeightPx > 0) {
-        stackBottom + with(density) { skipHeightPx.toDp() } + PlayerSkipButtonGap
+        skipBottom + with(density) { skipHeightPx.toDp() } + PlayerSkipButtonGap
     } else {
-        stackBottom
+        skipBottom
     }
     AnimatedVisibility(
         visible = playerControlsLocked && lockedOverlayVisible,
@@ -124,6 +142,25 @@ internal fun BoxScope.PlayerPlaybackOverlays(
             networkSpeed = openingNetworkSpeed,
             progress = p2pInitialLoadingProgress,
         )
+    }
+
+    // Live speed pill: right above the "Ends at" label, on the skip button's real laid-out anchor.
+    var lastLiveNetworkSpeed by remember { mutableStateOf<LiveNetworkSpeed?>(null) }
+    if (liveNetworkSpeed != null) lastLiveNetworkSpeed = liveNetworkSpeed
+    AnimatedVisibility(
+        visible = speedPillVisible,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = Modifier
+            .align(Alignment.BottomEnd)
+            .padding(end = stackEnd, bottom = stackBottom),
+    ) {
+        lastLiveNetworkSpeed?.let { speed ->
+            PlayerLiveSpeedIndicator(
+                speed = speed,
+                modifier = Modifier.onSizeChanged { speedHeightPx = it.height },
+            )
+        }
     }
 
     P2pLoadingStatus(
@@ -180,7 +217,7 @@ internal fun BoxScope.PlayerPlaybackOverlays(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = stackEnd, bottom = stackBottom)
+                .padding(end = stackEnd, bottom = skipBottom)
                 .onSizeChanged { skipHeightPx = it.height },
         ) {
             SkipIntroButton(

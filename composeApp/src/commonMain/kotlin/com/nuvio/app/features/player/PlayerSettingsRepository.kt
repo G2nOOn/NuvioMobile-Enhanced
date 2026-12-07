@@ -39,6 +39,7 @@ data class PlayerSettingsUiState(
     val showPlayerTitleLogo: Boolean = false,
     val showLoadingOverlay: Boolean = true,
     val showPlayerLoadingStatus: Boolean = true,
+    val showLiveNetworkSpeed: Boolean = true,
     val pauseOverlayEnabled: Boolean = true,
     val showParentalGuide: Boolean = true,
     val resizeMode: PlayerResizeMode = PlayerResizeMode.Fit,
@@ -188,6 +189,7 @@ object PlayerSettingsRepository {
     private var showPlayerTitleLogo = false
     private var showLoadingOverlay = true
     private var showPlayerLoadingStatus = true
+    private var showLiveNetworkSpeed = true
     private var pauseOverlayEnabled = true
     private var showParentalGuide = true
     private var resizeMode = PlayerResizeMode.Fit
@@ -322,6 +324,7 @@ object PlayerSettingsRepository {
         showPlayerTitleLogo = false
         showLoadingOverlay = true
         showPlayerLoadingStatus = true
+        showLiveNetworkSpeed = true
         pauseOverlayEnabled = true
         showParentalGuide = true
         resizeMode = PlayerResizeMode.Fit
@@ -449,6 +452,7 @@ object PlayerSettingsRepository {
         showPlayerTitleLogo = PlayerSettingsStorage.loadShowPlayerTitleLogo() ?: false
         showLoadingOverlay = PlayerSettingsStorage.loadShowLoadingOverlay() ?: true
         showPlayerLoadingStatus = PlayerSettingsStorage.loadShowPlayerLoadingStatus() ?: true
+        showLiveNetworkSpeed = PlayerSettingsStorage.loadShowLiveNetworkSpeed() ?: true
         pauseOverlayEnabled = PlayerSettingsStorage.loadPauseOverlayEnabled() ?: true
         showParentalGuide = PlayerSettingsStorage.loadShowParentalGuide() ?: true
         resizeMode = PlayerSettingsStorage.loadResizeMode()
@@ -687,6 +691,14 @@ object PlayerSettingsRepository {
         showPlayerLoadingStatus = enabled
         publish()
         PlayerSettingsStorage.saveShowPlayerLoadingStatus(enabled)
+    }
+
+    fun setShowLiveNetworkSpeed(enabled: Boolean) {
+        ensureLoaded()
+        if (showLiveNetworkSpeed == enabled) return
+        showLiveNetworkSpeed = enabled
+        publish()
+        PlayerSettingsStorage.saveShowLiveNetworkSpeed(enabled)
     }
 
     fun setPauseOverlayEnabled(enabled: Boolean) {
@@ -1737,6 +1749,7 @@ object PlayerSettingsRepository {
             showPlayerTitleLogo = showPlayerTitleLogo,
             showLoadingOverlay = showLoadingOverlay,
             showPlayerLoadingStatus = showPlayerLoadingStatus,
+            showLiveNetworkSpeed = showLiveNetworkSpeed,
             pauseOverlayEnabled = pauseOverlayEnabled,
             showParentalGuide = showParentalGuide,
             resizeMode = resizeMode,

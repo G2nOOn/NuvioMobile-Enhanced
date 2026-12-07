@@ -893,6 +893,16 @@ private fun BoxScope.RenderPlaybackOverlays(
                 delay(1_000L)
             }
         }
+        val liveNetworkSpeed = rememberLiveNetworkSpeed(
+            controller = playerController,
+            enabled = playerSettingsUiState.showLiveNetworkSpeed &&
+                controlsVisible &&
+                !playerControlsLocked &&
+                initialLoadCompleted &&
+                !openingOverlayVisible &&
+                errorMessage == null,
+            snapshot = { playbackSnapshot },
+        )
         PlayerPlaybackOverlays(
             playerControlsLocked = playerControlsLocked,
             useLegacyLayout = playerSettingsUiState.useLegacyPlayerLayout,
@@ -918,6 +928,7 @@ private fun BoxScope.RenderPlaybackOverlays(
             )
         } else null,
         openingNetworkSpeed = networkSpeedText,
+        liveNetworkSpeed = liveNetworkSpeed.takeIf { !showParentalGuide },
         p2pInitialLoadingProgress = p2pInitialLoadingProgress,
         showP2pRebufferStats = showP2pRebufferStats,
         p2pRebufferMessage = p2pRebufferMessage,

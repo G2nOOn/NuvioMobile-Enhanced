@@ -24,6 +24,7 @@ actual object PlayerSettingsStorage {
     private const val showPlayerTitleLogoKey = "show_player_title_logo"
     private const val showLoadingOverlayKey = "show_loading_overlay"
     private const val showPlayerLoadingStatusKey = "show_player_loading_status"
+    private const val showLiveNetworkSpeedKey = "show_live_network_speed"
     private const val pauseOverlayEnabledKey = "pause_overlay_enabled"
     private const val showParentalGuideKey = "show_parental_guide"
     private const val resizeModeKey = "resize_mode"
@@ -157,6 +158,7 @@ actual object PlayerSettingsStorage {
         showPlayerTitleLogoKey,
         showLoadingOverlayKey,
         showPlayerLoadingStatusKey,
+        showLiveNetworkSpeedKey,
         pauseOverlayEnabledKey,
         showParentalGuideKey,
         resizeModeKey,
@@ -294,6 +296,12 @@ actual object PlayerSettingsStorage {
 
     actual fun saveShowPlayerLoadingStatus(enabled: Boolean) {
         saveBoolean(showPlayerLoadingStatusKey, enabled)
+    }
+
+    actual fun loadShowLiveNetworkSpeed(): Boolean? = loadBoolean(showLiveNetworkSpeedKey)
+
+    actual fun saveShowLiveNetworkSpeed(enabled: Boolean) {
+        saveBoolean(showLiveNetworkSpeedKey, enabled)
     }
 
     actual fun loadPauseOverlayEnabled(): Boolean? {
@@ -1579,6 +1587,7 @@ actual object PlayerSettingsStorage {
         loadShowPlayerTitleLogo()?.let { put(showPlayerTitleLogoKey, encodeSyncBoolean(it)) }
         loadShowLoadingOverlay()?.let { put(showLoadingOverlayKey, encodeSyncBoolean(it)) }
         loadShowPlayerLoadingStatus()?.let { put(showPlayerLoadingStatusKey, encodeSyncBoolean(it)) }
+        loadShowLiveNetworkSpeed()?.let { put(showLiveNetworkSpeedKey, encodeSyncBoolean(it)) }
         loadPauseOverlayEnabled()?.let { put(pauseOverlayEnabledKey, encodeSyncBoolean(it)) }
         loadShowParentalGuide()?.let { put(showParentalGuideKey, encodeSyncBoolean(it)) }
         loadResizeMode()?.let { put(resizeModeKey, encodeSyncString(it)) }
@@ -1680,6 +1689,7 @@ actual object PlayerSettingsStorage {
         payload.decodeSyncBoolean(showPlayerTitleLogoKey)?.let(::saveShowPlayerTitleLogo)
         payload.decodeSyncBoolean(showLoadingOverlayKey)?.let(::saveShowLoadingOverlay)
         payload.decodeSyncBoolean(showPlayerLoadingStatusKey)?.let(::saveShowPlayerLoadingStatus)
+        payload.decodeSyncBoolean(showLiveNetworkSpeedKey)?.let(::saveShowLiveNetworkSpeed)
         payload.decodeSyncBoolean(pauseOverlayEnabledKey)?.let(::savePauseOverlayEnabled)
         payload.decodeSyncBoolean(showParentalGuideKey)?.let(::saveShowParentalGuide)
         payload.decodeSyncString(resizeModeKey)?.let(::saveResizeMode)

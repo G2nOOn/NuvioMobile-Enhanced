@@ -170,7 +170,11 @@ internal class SeekPreviewFullSet(
      * Where the video is playing now. When it has moved a minute or more from where the order was
      * planned (resume, a jump, or just watching on), the next pictures are made around here first.
      */
-    fun focus(positionMs: Long) = refocus(positionMs, RefocusAfterS, "playing")
+    fun focus(positionMs: Long) {
+        // While dragging, the finger decides; the paused playhead mustn't pull the order back.
+        if (isScrubbing()) return
+        refocus(positionMs, RefocusAfterS, "playing")
+    }
 
     /** Where the finger is on the bar while dragging: that part jumps the queue. */
     fun focusFinger(positionMs: Long) {

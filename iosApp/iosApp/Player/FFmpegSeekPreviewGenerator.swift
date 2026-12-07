@@ -33,6 +33,8 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
     /// Fork: "video chip" when frames come out of VideoToolbox, "software" otherwise (set on the first picture).
     private var decoderKind: String?
     private var hardwareDecoderTried = false
+    private var usingHardware = false
+    private var hardwareStartError: String?
     private var hdrLogged = false
     private static let noPtsValue = Int64.min
 
@@ -64,7 +66,7 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             positionMs: max(0, positionMs)
         )
         // Fork: if the video chip can't decode this file, switch this picture-maker to software once.
-        if decoded == nil, decoderKind == nil, hardwareDecoderTried, !abortFlag.isSet {
+        if decoded == nil, decoderKind == nil, usingHardware, !abortFlag.isSet {
             let reason = lastErrorMessage ?? "no frame"
             if openDecoder(hardware: false), let softwareContext = self.codecContext {
                 decoderKind = "software (video chip failed: \(reason))"
@@ -199,6 +201,7 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             let created = av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nil, nil, 0)
             guard created >= 0, device != nil else {
                 openErrorMessage = "video chip not available: \(Self.describe(created))"
+                hardwareStartError = openErrorMessage
                 avcodec_free_context(&decoderPointer)
                 return false
             }
@@ -216,6 +219,7 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             return false
         }
         codecContext = decoderContext
+        usingHardware = hardware
         return true
     }
 
@@ -224,7 +228,15 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
     private func softwareCopy(of frame: UnsafeMutablePointer<AVFrame>) -> UnsafeMutablePointer<AVFrame>? {
         let isHardware = frame.pointee.format == AV_PIX_FMT_VIDEOTOOLBOX.rawValue
         if decoderKind == nil {
-            decoderKind = isHardware ? "video chip" : (hardwareDecoderTried ? "software (video chip passed it back)" : "software")
+            if isHardware {
+                decoderKind = "video chip"
+            } else if usingHardware {
+                decoderKind = "software (video chip passed it back)"
+            } else if let hardwareStartError {
+                decoderKind = "software (\(hardwareStartError))"
+            } else {
+                decoderKind = "software"
+            }
         }
         guard isHardware else { return frame }
         guard let copy = av_frame_alloc() else { return nil }

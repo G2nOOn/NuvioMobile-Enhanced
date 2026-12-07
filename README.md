@@ -19,7 +19,7 @@ To update, install it again over the old one. Your settings and history stay.
 
 The source also has **Nuvio TEST**. It's only for trying fixes and installs next to the normal app.
 
-Prefer the IPA? Get it from [Releases](https://github.com/lalith14/NuvioMobile-Enhanced/releases/latest). It's unsigned, so sign it with the same certificate as your current Nuvio and install over it.
+Prefer the IPA? Get it from [Releases](https://github.com/lalith14/NuvioMobile-Enhanced/releases/latest). It's unsigned, so sign it with the same certificate as your current Nuvio and install over it. Each release lists what changed.
 
 ## What's different
 
@@ -37,10 +37,19 @@ Prefer the IPA? Get it from [Releases](https://github.com/lalith14/NuvioMobile-E
 In the Search tab, before you type:
 
 - Browse all of TMDB in an endless poster grid.
-- Sort by popular, top rated, newest, box office, hidden gems and more.
-- Filters for genre, year, rating, language, runtime, country, themes, studios, cast and crew, age rating, series status and more.
+- Sort by popular, top rated, newest, most voted, box office, hidden gems and more.
+- Filters for type, genre, release year, rating, original language, country of origin and themes, and hide what you've watched.
 - Results change as you tap, with a tag for each filter so you can remove it in one tap.
-- Switch to **Your addons** for Nuvio's normal Discover.
+
+### Seek bar previews
+
+- Drag the bar and a picture of that moment shows above your finger, like Netflix.
+- Slide your finger up while dragging to open a filmstrip of the scenes around it (5 pictures sideways, 3 upright).
+- While you drag, the play buttons and the title fade away so the picture is clear.
+- On Wi-Fi the pictures are made in the background while you watch: the whole bar is covered in seconds, with close-ups around where you watch or drag.
+- Pictures come straight from TorBox (not through Torrentio or Comet every time) and are made on the phone's video chip, so they're quick and light on the battery.
+- Fewer are made at once for 4K and HDR, it slows down when the phone is warm, and it pauses in Low Power Mode or below 20% battery.
+- Pictures are kept on the phone as long as the app remembers the link, so going back to something is instant.
 
 ### Ratings
 
@@ -51,15 +60,17 @@ In the Search tab, before you type:
 ### Faster and smoother
 
 - Titles you've opened before open straight away.
-- Posters glide into the title page and back.
-- Title pages show the poster on a soft blurred background while they load.
+- The poster you tap flies into the title page and back.
+- The title page shows the poster full size and sharp, fading into the page's own colour.
 - On Wi-Fi, what's on screen is prepared before you tap it.
 - **Smoothness mode** swaps the glass blur for a lighter look.
 - The app is 69 MB instead of 83 MB (it leaves out a font iOS already has).
 
 ### Data
 
-- On mobile data, the app only loads what you open, if you turn that on.
+- Full quality everywhere by default. Turn on **Save data on mobile data** to load lighter pictures only while on mobile data.
+- Seek-bar pictures stay off on mobile data unless you turn them on.
+- Home Wi-Fi always counts as Wi-Fi, even when iOS calls it "expensive". Low Data Mode still counts as mobile data.
 
 ### Streams
 
@@ -69,11 +80,10 @@ In the Search tab, before you type:
 
 Everything this build adds is in one place: **Settings > Enhanced**.
 
-- **Speed:** Smoothness mode, and loading only essentials on mobile data.
-- **Home:** turn the For You Home on or off, and pick language rows.
-- **Rows:** turn rows on or off and change their order, or let your taste order them.
-- **Shows that shape your picks** and **Not interested:** undo either one.
-- **Streaming services:** country (Global, USA or India), and which services show, in what order.
+- **For You Home:** turn it on or off, plus pages for **Rows** (on or off, and their order), **Your taste** (shows that shape your picks, and Not interested) and **Streaming services** (country, which services show, and their order).
+- **Speed and data:** Smoothness mode, Save data on mobile data, Seek-bar previews on mobile data, Detailed seek-bar logs, and Clear seek-bar pictures.
+
+**Debug Logs** keeps the last 10,000 lines and **Copy** copies all of them.
 
 ## Now in the original fork
 
@@ -82,51 +92,6 @@ These started here, and Luqman has since added them to his app:
 - Sort, Filters and "Play best for this device" on the Streams page
 - No blurred strip at the top of pages
 - Only the floating pill for the tab bar, without the band behind it
-
-## Screenshots
-
-<table>
-  <tr>
-    <td align="center">Home</td>
-    <td align="center">Top 10 movies and series</td>
-  </tr>
-  <tr>
-    <td><img src="docs/fork-screenshots/home-hero.jpg" width="260" alt="Home with the big picture at the top and Continue Watching"></td>
-    <td><img src="docs/fork-screenshots/home-top10.jpg" width="260" alt="Top 10 rows with red TOP ribbons"></td>
-  </tr>
-  <tr>
-    <td align="center">Picked from what you watch</td>
-    <td align="center">Your streaming services</td>
-  </tr>
-  <tr>
-    <td><img src="docs/fork-screenshots/home-for-you.jpg" width="260" alt="Because you watched and Picked for you rows"></td>
-    <td><img src="docs/fork-screenshots/home-services.jpg" width="260" alt="Streaming services row with app icons"></td>
-  </tr>
-  <tr>
-    <td align="center">A service's own page</td>
-    <td align="center">Poster glide</td>
-  </tr>
-  <tr>
-    <td><img src="docs/fork-screenshots/service-page.jpg" width="260" alt="Netflix page with trending and originals"></td>
-    <td><img src="docs/fork-screenshots/poster-glide.gif" width="260" alt="A poster gliding into its page and back"></td>
-  </tr>
-  <tr>
-    <td align="center">Title page while it loads</td>
-    <td align="center">Title page</td>
-  </tr>
-  <tr>
-    <td><img src="docs/fork-screenshots/details-loading.jpg" width="260" alt="Poster on a blurred background while the page loads"></td>
-    <td><img src="docs/fork-screenshots/details-page.jpg" width="260" alt="Title page with the poster on a blurred background"></td>
-  </tr>
-  <tr>
-    <td align="center">Settings &gt; Enhanced</td>
-    <td align="center">Episode ratings from IMDb</td>
-  </tr>
-  <tr>
-    <td><img src="docs/fork-screenshots/settings-enhanced.jpg" width="260" alt="Settings with the Enhanced row at the top"></td>
-    <td><img src="docs/fork-screenshots/imdb-episode-ratings.jpg" width="260" alt="Episode ratings with IMDb only"></td>
-  </tr>
-</table>
 
 ## Credits
 

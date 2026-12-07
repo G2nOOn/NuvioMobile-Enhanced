@@ -21,14 +21,6 @@ on:
           - skip-static-init
           - skip-devirtualization
           - skip-both
-      memory:
-        description: "Kotlin/Native memory: standard (9 GB, swaps on the 7 GB Mac) or lean (fits in memory; experimental)"
-        required: false
-        type: choice
-        default: standard
-        options:
-          - standard
-          - lean
 
 permissions:
   contents: read
@@ -41,7 +33,7 @@ jobs:
   build:
     name: Build unsigned full ${{ inputs.configuration }} IPA
     runs-on: xcode-27
-    timeout-minutes: ${{ inputs.configuration == 'Release' && 180 || 60 }}
+    timeout-minutes: ${{ inputs.configuration == 'Release' && 180 || 30 }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       GRADLE_OPTS: -Dfile.encoding=UTF-8
@@ -49,10 +41,7 @@ jobs:
       NUVIO_IOS_PHASE_PROFILE: ${{ inputs.disable_phases }}
       KOTLIN_DAEMON_JVMARGS: -Xmx1024M
       NUVIO_GRADLE_JVMARGS: -Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC
-      # The free Mac has 7 GB of memory. "standard" (9 GB) is what Luqman uses and always works,
-      # but the optimising step then swaps to disk for most of the 2 hours. "lean" keeps the
-      # compiler inside real memory; the app it makes is the same.
-      NUVIO_KOTLIN_NATIVE_JVMARGS: ${{ inputs.memory == 'lean' && '-Xmx5632M -XX:+UseG1GC -XX:G1PeriodicGCInterval=30000' || '-Xmx9216M -XX:+UseG1GC' }}
+      NUVIO_KOTLIN_NATIVE_JVMARGS: -Xmx9216M -XX:+UseG1GC
       RELEASE_PROPERTIES_BASE64: ${{ secrets.NUVIO_LOCAL_PROPERTIES_BASE64 }}
       CONTRIBUTIONS_URL: https://api.github.com/repos/luqmanfadlli/NuvioMobile-Enhanced/contributors?per_page=100
 
@@ -91,30 +80,6 @@ jobs:
             printf 'CONTRIBUTIONS_URL=%s\n' "${CONTRIBUTIONS_URL}" >> local.properties
           fi
 
-      # Without these the app has no account server, so Nuvio sign-in, sign-out
-      # and "log in with link" all silently fail. Both values are public by
-      # design: the URL is Nuvio's official backend and the key is a Supabase
-      # *publishable* key (the same one shipped inside the official/upstream IPA).
-      # They are not private keys.
-      - name: Configure Nuvio account server
-        env:
-          OFFICIAL_SUPABASE_URL: https://api.nuvio.tv
-          OFFICIAL_SUPABASE_PUBLISHABLE_KEY: sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN
-        run: |
-          touch local.properties
-          if ! grep -Eq '^NUVIO_SUPABASE_URL=.+' local.properties; then
-            printf '\nNUVIO_SUPABASE_URL=%s\n' "${OFFICIAL_SUPABASE_URL}" >> local.properties
-          fi
-          if ! grep -Eq '^NUVIO_SUPABASE_ANON_KEY=.+' local.properties; then
-            printf 'NUVIO_SUPABASE_ANON_KEY=%s\n' "${OFFICIAL_SUPABASE_PUBLISHABLE_KEY}" >> local.properties
-          fi
-          for property_name in NUVIO_SUPABASE_URL NUVIO_SUPABASE_ANON_KEY; do
-            if ! grep -Eq "^${property_name}=.+" local.properties; then
-              echo "::error::${property_name} is missing; the app would be unable to sign in." >&2
-              exit 1
-            fi
-          done
-
       - name: Constrain Gradle memory for the hosted runner
         run: |
           gradle_user_home="${GRADLE_USER_HOME:-${HOME}/.gradle}"
@@ -137,10 +102,6 @@ jobs:
             fi
           } >> "${gradle_user_home}/gradle.properties"
           cat "${gradle_user_home}/gradle.properties"
-
-      # Spotlight indexes the build folder while we build, using CPU and disk the build needs.
-      - name: Turn off Spotlight indexing
-        run: sudo mdutil -a -i off || true
 
       - name: Prepare iOS dependencies
         run: ./scripts/prepare-ios-dependencies.sh
@@ -177,7 +138,6 @@ jobs:
             echo "- SHA-256: $(shasum -a 256 "${ipa_path}" | awk '{print $1}')"
             echo "- Distribution: full"
             echo "- Configuration: ${IOS_CONFIGURATION}"
-            echo "- Kotlin/Native memory: ${{ inputs.memory || 'standard' }}"
             echo "- Signing: unsigned"
           } >> "${GITHUB_STEP_SUMMARY}"
 

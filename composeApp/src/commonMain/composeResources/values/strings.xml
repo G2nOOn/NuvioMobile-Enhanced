@@ -2041,6 +2041,10 @@
     <string name="streams_finding_source">Finding stream source</string>
     <string name="playback_show_loading_status">Show loading status</string>
     <string name="playback_show_loading_status_sub">Display step-by-step progress while the player is initializing.</string>
+    <string name="playback_show_live_network_speed">Show live download speed</string>
+    <string name="playback_show_live_network_speed_sub">Display the real network speed in a corner of the player while you watch.</string>
+    <string name="player_live_speed_label">Speed</string>
+    <string name="player_live_bitrate_label">Bitrate</string>
     <string name="player_loading_preparing">Preparing stream…</string>
     <string name="player_loading_subtitles">Fetching subtitles…</string>
     <string name="player_loading_subtitles_from">Fetching subtitles from %1$d addons…</string>

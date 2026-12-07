@@ -1695,6 +1695,10 @@
     <string name="streams_finding_source">جارٍ البحث عن مصدر…</string>
     <string name="playback_show_loading_status">إظهار حالة التحميل</string>
     <string name="playback_show_loading_status_sub">عرض التقدم خطوة بخطوة أثناء تهيئة المشغّل.</string>
+    <string name="playback_show_live_network_speed">إظهار سرعة التحميل المباشرة</string>
+    <string name="playback_show_live_network_speed_sub">عرض سرعة الشبكة الفعلية في زاوية المشغّل أثناء المشاهدة.</string>
+    <string name="player_live_speed_label">السرعة</string>
+    <string name="player_live_bitrate_label">معدل البت</string>
     <string name="player_loading_preparing">جارٍ تجهيز البث…</string>
     <string name="player_loading_subtitles">جارٍ جلب الترجمات…</string>
     <string name="player_loading_subtitles_from">جارٍ جلب الترجمات من الإضافات… (%1$d)</string>

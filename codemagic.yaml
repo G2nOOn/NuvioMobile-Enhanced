@@ -1,0 +1,57 @@
+workflows:
+  build-nuvio-ios:
+    name: Build NuvioMobile-Enhanced IPA
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+      cocoapods: default
+      java: 17
+      vars:
+        IOS_CONFIGURATION: "Release"
+        NUVIO_IOS_PHASE_PROFILE: "skip-both"
+        KOTLIN_DAEMON_JVMARGS: "-Xmx1024M"
+        NUVIO_GRADLE_JVMARGS: "-Xmx2048M -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768M -XX:+UseG1GC"
+        NUVIO_KOTLIN_NATIVE_JVMARGS: "-Xmx9216M -XX:+UseG1GC"
+        OFFICIAL_SUPABASE_URL: "https://api.nuvio.tv"
+        OFFICIAL_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_1Clq8rlTVACkdcZuqr6_AD__xUUC_EN"
+    scripts:
+      - name: Set up Gradle JVM args
+        script: |
+          gradle_user_home="${GRADLE_USER_HOME:-${HOME}/.gradle}"
+          mkdir -p "${gradle_user_home}"
+          {
+            echo "org.gradle.jvmargs=${NUVIO_GRADLE_JVMARGS}"
+            echo "kotlin.daemon.jvmargs=${KOTLIN_DAEMON_JVMARGS}"
+            echo "kotlin.native.jvmArgs=${NUVIO_KOTLIN_NATIVE_JVMARGS}"
+            echo "org.gradle.parallel=false"
+            echo "org.gradle.workers.max=1"
+            echo "kotlin.native.disableCompilerDaemon=true"
+            echo "nuvio.ios.releaseDisablePhases=DevirtualizationAnalysis,Devirtualization,RemoveRedundantCallsToStaticInitializersPhase"
+          } >> "${gradle_user_home}/gradle.properties"
+
+      - name: Configure runtime properties and Supabase
+        script: |
+          touch local.properties
+          if ! grep -Eq '^NUVIO_SUPABASE_URL=.+' local.properties; then
+            printf '\nNUVIO_SUPABASE_URL=%s\n' "${OFFICIAL_SUPABASE_URL}" >> local.properties
+          fi
+          if ! grep -Eq '^NUVIO_SUPABASE_ANON_KEY=.+' local.properties; then
+            printf 'NUVIO_SUPABASE_ANON_KEY=%s\n' "${OFFICIAL_SUPABASE_PUBLISHABLE_KEY}" >> local.properties
+          fi
+
+      - name: Verify Apple toolchain
+        script: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Prepare iOS dependencies
+        script: |
+          ./scripts/prepare-ios-dependencies.sh
+
+      - name: Build unsigned iOS IPA
+        script: |
+          ./scripts/build-ios-ipa.sh
+
+    artifacts:
+      - build/ios-ipa/*.ipa

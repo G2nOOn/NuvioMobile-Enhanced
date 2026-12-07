@@ -444,18 +444,22 @@ internal fun PlayerControlsShell(
                         .padding(horizontal = playerControlsHorizontalPadding(metrics)),
                 ) {
                     if (!hideDetails) {
-                        PlayerTimelineDetails(
-                            title = title,
-                            titleLogo = titleLogo,
-                            showTitleLogo = showTitleLogo,
-                            seasonNumber = seasonNumber,
-                            episodeNumber = episodeNumber,
-                            episodeTitle = episodeTitle,
-                            releaseInfo = releaseInfo,
-                            metrics = metrics,
-                            badges = badges,
-                            animeEnhancement = playbackSnapshot.animeEnhancement,
-                        )
+                        // Fork: the title/logo fades out while you drag (like Netflix), so the preview
+                        // pictures aren't on top of it. Space is kept, so the bar doesn't move.
+                        Box(Modifier.graphicsLayer { alpha = forkCentreAlpha }) {
+                            PlayerTimelineDetails(
+                                title = title,
+                                titleLogo = titleLogo,
+                                showTitleLogo = showTitleLogo,
+                                seasonNumber = seasonNumber,
+                                episodeNumber = episodeNumber,
+                                episodeTitle = episodeTitle,
+                                releaseInfo = releaseInfo,
+                                metrics = metrics,
+                                badges = badges,
+                                animeEnhancement = playbackSnapshot.animeEnhancement,
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier

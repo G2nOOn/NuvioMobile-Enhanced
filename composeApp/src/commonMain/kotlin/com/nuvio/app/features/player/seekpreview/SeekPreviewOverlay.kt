@@ -151,6 +151,8 @@ private val StripWide = listOf(
 )
 private val StripNarrow = listOf(StripTile(-10, 80.dp, 0.75f), StripTile(0, 176.dp, 1f), StripTile(10, 80.dp, 0.75f))
 
+private const val StripStandInWithinS = 30
+
 private fun stripCentreSecond(positionMs: Long): Int = ((positionMs / 1000L + 5L) / 10L * 10L).toInt()
 
 @Composable
@@ -209,24 +211,32 @@ private fun SeekPreviewStrip(
 private fun StripSideTile(controller: SeekPreviewController, second: Int, modifier: Modifier, alpha: Float) {
     // Fork fix: produceState keeps its old value when [second] changes, so the side pictures used to
     // stay frozen while dragging. Each new second now loads its own picture (or clears to empty).
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, controller, second) {
-        value = controller.savedPicture(second)
-        while (value == null) {
+    // Exact picture for [second] when it's made; until then the closest one within 30 s (a bit darker)
+    // instead of an empty black box. Re-checks every 0.4 s until the exact one arrives.
+    val shown by produceState<Pair<ImageBitmap, Boolean>?>(initialValue = null, controller, second) {
+        while (true) {
+            val exact = controller.savedPicture(second)
+            if (exact != null) {
+                value = exact to true
+                break
+            }
+            value = controller.savedPictureNear(second, StripStandInWithinS)?.let { it to false }
             delay(400)
-            value = controller.savedPicture(second)
         }
     }
     Box(modifier.background(Color.Black)) {
-        bitmap?.let { shown ->
+        shown?.let { (picture, _) ->
             Image(
-                bitmap = shown,
+                bitmap = picture,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        // Solid picture, darkened (not see-through, so buttons and video don't show behind it).
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 1f - alpha)))
+        // Solid picture, darkened (not see-through, so buttons and video don't show behind it);
+        // a stand-in picture is darker still.
+        val standIn = shown?.second == false
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (1f - alpha + if (standIn) 0.25f else 0f).coerceAtMost(0.9f))))
     }
 }
 

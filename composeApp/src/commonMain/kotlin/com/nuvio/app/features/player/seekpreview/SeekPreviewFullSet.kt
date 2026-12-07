@@ -33,6 +33,13 @@ internal const val FullSetStepS = 10
 internal const val FullSetWidthPx = 768
 
 private const val Workers = 6
+
+/** Fork: picture-makers for 4K / HDR files (each picture is far heavier), and before the size is known. */
+private const val HeavyVideoWorkers = 3
+private const val UnknownVideoWorkers = 4
+
+/** Fork: once there's a picture every minute across the whole bar, fill the rest gently. */
+private const val CoveredWorkers = 2
 private const val MaxDecodedInMemory = 30
 private const val WorkerGiveUpAfterFailures = 6
 private const val MaxTotalBytes = 1_500L * 1024 * 1024
@@ -101,6 +108,15 @@ internal class SeekPreviewFullSet(
     private var finishedLogged = false
     private var describedVideo = false
 
+    // Fork: the whole-bar pass (every 5 min, then every minute) handled by the "sweeper" workers.
+    private var sweepQueue: Iterator<Int> = emptyList<Int>().iterator()
+    @Volatile
+    private var covered = false
+    @Volatile
+    private var heavyVideo: Boolean? = null
+    private var lastLimitNote: String? = null
+    private var lastThermal = -1
+
     @Volatile
     var appActive = true
 
@@ -120,13 +136,17 @@ internal class SeekPreviewFullSet(
         val plan = plan(durationS, planAnchorS)
         planned = plan.size
         queue = plan.filter { it !in available }.iterator()
+        val sweep = sweepPlan(durationS, planAnchorS).filter { it !in available }
+        sweepQueue = sweep.iterator()
+        covered = sweep.isEmpty()
         writeMeta(durationS)
         started = TimeSource.Monotonic.markNow()
         InAppLogger.info(
             Tag,
             "set $setId: ${available.size}/$planned pictures already on the phone, " +
                 "${if (local) "file on the phone" else if (linkKey.isNotEmpty()) "kept while the link is remembered" else "no remembered link, kept 24 h"}; " +
-                "starting ${if (available.size >= planned) "nothing (complete)" else "$Workers workers at ${FullSetWidthPx}px"}",
+                "starting ${if (available.size >= planned) "nothing (complete)" else "up to $Workers workers at ${FullSetWidthPx}px"}; " +
+                "whole-bar pass ${if (covered) "already done" else "${sweep.size} pictures to go"}",
         )
         if (available.size >= planned) return
         job = scope.launch {
@@ -173,11 +193,11 @@ internal class SeekPreviewFullSet(
     /** True when [second] (a multiple of 10) has a picture on the phone. */
     fun has(second: Int): Boolean = second in available
 
-    /** The closest second with a picture to [positionMs] (within 5 minutes), or null. */
-    fun nearestSecond(positionMs: Long): Int? {
+    /** The closest second with a picture to [positionMs] (within [withinS], 5 minutes by default), or null. */
+    fun nearestSecond(positionMs: Long, withinS: Int = MaxShownDistanceS): Int? {
         if (available.isEmpty()) return null
         val snapped = ((positionMs / 1000L + FullSetStepS / 2) / FullSetStepS * FullSetStepS).toInt()
-        for (step in 0..(MaxShownDistanceS / FullSetStepS)) {
+        for (step in 0..(withinS / FullSetStepS)) {
             val up = snapped + step * FullSetStepS
             if (up in available) return up
             val down = snapped - step * FullSetStepS
@@ -217,7 +237,33 @@ internal class SeekPreviewFullSet(
                     InAppLogger.info(Tag, "carrying on (${available.size}/$planned)")
                     lastPause = null
                 }
+                // Fork: fewer picture-makers for 4K/HDR, once the bar is covered, and when the phone is warm.
+                val limit = workerLimit()
+                if (number > limit) {
+                    delay(PausePollMs)
+                    continue
+                }
+                val sweeper = !covered && (number == 1 || (number == 2 && limit >= 5))
                 val second = queueLock.withLock {
+                    if (sweeper) {
+                        var next: Int? = null
+                        while (next == null && sweepQueue.hasNext()) {
+                            val candidate = sweepQueue.next()
+                            if (candidate !in available && candidate !in inFlight) next = candidate
+                        }
+                        if (next != null) {
+                            inFlight += next
+                            return@withLock next
+                        }
+                        if (!covered) {
+                            covered = true
+                            InAppLogger.info(
+                                Tag,
+                                "whole bar covered (a picture every minute) after ${started.elapsedNow().inWholeSeconds} s; " +
+                                    "${available.size}/$planned pictures",
+                            )
+                        }
+                    }
                     val wanted = wantedAnchorS
                     if (wanted >= 0 && wanted != planAnchorS) {
                         planAnchorS = wanted
@@ -258,7 +304,13 @@ internal class SeekPreviewFullSet(
                 failures = 0
                 if (!describedVideo) {
                     describedVideo = true
-                    InAppLogger.info(Tag, "video: ${source?.describe() ?: "unknown"}; first picture ${bytes.size / 1024} KB")
+                    val description = source?.describe()
+                    heavyVideo = isHeavyVideo(description)
+                    InAppLogger.info(
+                        Tag,
+                        "video: ${description ?: "unknown"}; first picture ${bytes.size / 1024} KB; " +
+                            if (heavyVideo == true) "4K/HDR, so at most $HeavyVideoWorkers picture-makers" else "up to $Workers picture-makers",
+                    )
                 }
                 if (!SeekPreviewDisk.write(setId, "$second.jpg", bytes)) {
                     InAppLogger.warn(Tag, "worker $number: couldn't save ${second}s (phone storage?)")
@@ -266,7 +318,10 @@ internal class SeekPreviewFullSet(
                 }
                 available += second
                 made++
-                InAppLogger.debug(Tag, "worker $number: ${second}s in ${mark.elapsedNow().inWholeMilliseconds} ms, ${bytes.size / 1024} KB")
+                InAppLogger.debug(
+                    Tag,
+                    "worker $number${if (sweeper) " (whole bar)" else ""}: ${second}s in ${mark.elapsedNow().inWholeMilliseconds} ms, ${bytes.size / 1024} KB",
+                )
                 logProgress()
             }
         } finally {
@@ -300,13 +355,70 @@ internal class SeekPreviewFullSet(
      * (iOS "serious"), only worker 1 keeps going, slowly, instead of everything stopping: video
      * playback itself often makes the phone warm, and stopping then meant no pictures at all.
      */
-    private fun pauseReason(number: Int): String? = when {
+    private fun pauseReason(@Suppress("UNUSED_PARAMETER") number: Int): String? = when {
         isBuffering() -> "the video is buffering"
         !appActive -> "app in the background"
         SmoothnessMode.deviceReason == SmoothnessReason.LowPower -> "Low Power Mode"
-        SmoothnessMode.deviceReason == SmoothnessReason.Hot && number > 1 -> "the phone is warm (1 worker keeps going)"
+        seekPreviewThermalLevel() >= 3 -> "the phone is very hot"
         !local && !DownloadNetworkGuard.transportState.value && !SmoothnessMode.seekPreviewsOnMobile -> "on mobile data (toggle off)"
         else -> null
+    }
+
+    /**
+     * Fork: how many picture-makers may work right now. 6 for 1080p, 3 for 4K/HDR (4 until known);
+     * 2 once the whole bar has a picture every minute (unless you're dragging); half when the phone
+     * is warm, 1 when hot. Logs each change with the reason.
+     */
+    private fun workerLimit(): Int {
+        val thermal = seekPreviewThermalLevel()
+        if (thermal != lastThermal) {
+            if (lastThermal >= 0) InAppLogger.info(Tag, "phone is now ${thermalName(thermal)} (was ${thermalName(lastThermal)})")
+            else InAppLogger.info(Tag, "phone temperature: ${thermalName(thermal)}")
+            lastThermal = thermal
+        }
+        var limit = when (heavyVideo) {
+            true -> HeavyVideoWorkers
+            false -> Workers
+            null -> UnknownVideoWorkers
+        }
+        val reasons = mutableListOf(
+            when (heavyVideo) {
+                true -> "4K/HDR video"
+                false -> "1080p or smaller"
+                null -> "video size not known yet"
+            },
+        )
+        if (covered && !isScrubbing() && limit > CoveredWorkers) {
+            limit = CoveredWorkers
+            reasons += "bar already covered, filling gaps gently"
+        }
+        when {
+            thermal >= 2 -> { limit = 1; reasons += "phone is hot" }
+            thermal == 1 -> { limit = (limit + 1) / 2; reasons += "phone is warm" }
+        }
+        val note = "$limit picture-makers (${reasons.joinToString(", ")})"
+        if (note != lastLimitNote) {
+            lastLimitNote = note
+            InAppLogger.info(Tag, "using $note")
+        }
+        return limit
+    }
+
+    private fun isHeavyVideo(description: String?): Boolean? {
+        description ?: return null
+        val width = Regex("(\\d+)x(\\d+)").find(description)?.groupValues?.get(1)?.toIntOrNull()
+        return (width != null && width > 2000) ||
+            description.contains("HDR") || description.contains("HLG") || description.contains("Dolby Vision")
+    }
+
+    /** Fork: the whole-bar pass: every 5 minutes, then every minute, each from where you are outward. */
+    private fun sweepPlan(durationS: Int, anchorS: Int): List<Int> {
+        val last = (durationS - 2).coerceAtLeast(0)
+        val grid = (0..last step FullSetStepS).toList()
+        val ordered = LinkedHashSet<Int>()
+        grid.filter { it % 300 == 0 }.sortedBy { abs(it - anchorS) }.forEach { ordered += it }
+        grid.filter { it % 60 == 0 }.sortedBy { abs(it - anchorS) }.forEach { ordered += it }
+        return ordered.toList()
     }
 
     /**

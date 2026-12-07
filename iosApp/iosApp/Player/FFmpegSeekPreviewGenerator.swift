@@ -30,6 +30,9 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
     private static let swsColorspaceItu601: Int32 = 5
     private static let swsColorspaceBt2020: Int32 = 9
     private var videoDescription: String?
+    /// Fork: "video chip" when frames come out of VideoToolbox, "software" otherwise (set on the first picture).
+    private var decoderKind: String?
+    private var hardwareDecoderTried = false
     private var hdrLogged = false
     private static let noPtsValue = Int64.min
 
@@ -55,11 +58,31 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             lastErrorMessage = openErrorMessage ?? "stream could not be opened"
             return nil
         }
-        guard let frame = decodeKeyframe(
+        var decoded = decodeKeyframe(
             formatContext: formatContext,
             codecContext: codecContext,
             positionMs: max(0, positionMs)
-        ) else { return nil }
+        )
+        // Fork: if the video chip can't decode this file, switch this picture-maker to software once.
+        if decoded == nil, decoderKind == nil, hardwareDecoderTried, !abortFlag.isSet {
+            let reason = lastErrorMessage ?? "no frame"
+            if openDecoder(hardware: false), let softwareContext = self.codecContext {
+                decoderKind = "software (video chip failed: \(reason))"
+                decoded = decodeKeyframe(
+                    formatContext: formatContext,
+                    codecContext: softwareContext,
+                    positionMs: max(0, positionMs)
+                )
+            }
+        }
+        guard let decodedFrame = decoded else { return nil }
+        // Video-chip frames live in GPU memory; copy them out (small) before shrinking.
+        guard let frame = softwareCopy(of: decodedFrame) else {
+            var failed: UnsafeMutablePointer<AVFrame>? = decodedFrame
+            av_frame_free(&failed)
+            lastErrorMessage = lastErrorMessage ?? "video chip frame could not be copied"
+            return nil
+        }
         var framePointer: UnsafeMutablePointer<AVFrame>? = frame
         defer { av_frame_free(&framePointer) }
         let encoded = autoreleasepool { jpegData(from: frame, maxWidth: max(16, Int(maxWidth))) }
@@ -73,7 +96,8 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
     func describe() -> String? {
         lock.lock()
         defer { lock.unlock() }
-        return videoDescription
+        guard let videoDescription else { return nil }
+        return videoDescription + "; decoding on " + (decoderKind ?? "unknown")
     }
 
     func lastError() -> String? {
@@ -117,9 +141,7 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             streamIndex = av_find_best_stream(context, AVMEDIA_TYPE_VIDEO, -1, -1, nil, 0)
         }
         guard streamIndex >= 0, let stream = context.pointee.streams[Int(streamIndex)],
-              let parameters = stream.pointee.codecpar,
-              let decoder = avcodec_find_decoder(parameters.pointee.codec_id),
-              let decoderContext = avcodec_alloc_context3(decoder) else {
+              let parameters = stream.pointee.codecpar else {
             openErrorMessage = "no decodable video stream"
             contextPointer = context
             avformat_close_input(&contextPointer)
@@ -130,28 +152,17 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             context.pointee.streams[index]?.pointee.discard = AVDISCARD_ALL
         }
 
-        var decoderPointer: UnsafeMutablePointer<AVCodecContext>? = decoderContext
-        guard avcodec_parameters_to_context(decoderContext, parameters) >= 0 else {
-            openErrorMessage = "decoder parameters rejected"
-            avcodec_free_context(&decoderPointer)
-            contextPointer = context
-            avformat_close_input(&contextPointer)
-            return false
-        }
-        decoderContext.pointee.thread_count = 2
-        decoderContext.pointee.thread_type = FF_THREAD_SLICE
-        let codecOpenResult = avcodec_open2(decoderContext, decoder, nil)
-        guard codecOpenResult >= 0 else {
-            openErrorMessage = "decoder could not be opened: \(Self.describe(codecOpenResult))"
-            avcodec_free_context(&decoderPointer)
-            contextPointer = context
-            avformat_close_input(&contextPointer)
-            return false
-        }
-
         formatContext = context
-        codecContext = decoderContext
         videoStreamIndex = streamIndex
+        // Fork: decode on the phone's video chip (VideoToolbox) — far less heat than the main
+        // processor, especially for 4K HEVC. Falls back to software if that can't be set up.
+        guard openDecoder(hardware: true) || openDecoder(hardware: false) else {
+            formatContext = nil
+            videoStreamIndex = -1
+            contextPointer = context
+            avformat_close_input(&contextPointer)
+            return false
+        }
         let codecName = String(cString: avcodec_get_name(parameters.pointee.codec_id))
         let transfer = parameters.pointee.color_trc
         let hdr = transfer == AVCOL_TRC_SMPTE2084 ? "HDR10/PQ (tone-mapped)"
@@ -161,6 +172,73 @@ final class FFmpegSeekPreviewGenerator: NSObject, NuvioSeekPreviewGenerator {
             (dolbyVision ? ", Dolby Vision (colours may be a little off)" : "") +
             ", colour space \(parameters.pointee.color_space.rawValue)"
         return true
+    }
+
+    /// Fork: (re)creates the video decoder, on the video chip when [hardware] is true.
+    private func openDecoder(hardware: Bool) -> Bool {
+        if codecContext != nil {
+            avcodec_free_context(&codecContext)
+            codecContext = nil
+        }
+        guard let context = formatContext,
+              let parameters = context.pointee.streams[Int(videoStreamIndex)]?.pointee.codecpar,
+              let decoder = avcodec_find_decoder(parameters.pointee.codec_id),
+              let decoderContext = avcodec_alloc_context3(decoder) else {
+            openErrorMessage = "no decodable video stream"
+            return false
+        }
+        var decoderPointer: UnsafeMutablePointer<AVCodecContext>? = decoderContext
+        guard avcodec_parameters_to_context(decoderContext, parameters) >= 0 else {
+            openErrorMessage = "decoder parameters rejected"
+            avcodec_free_context(&decoderPointer)
+            return false
+        }
+        if hardware {
+            hardwareDecoderTried = true
+            var device: UnsafeMutablePointer<AVBufferRef>?
+            let created = av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nil, nil, 0)
+            guard created >= 0, device != nil else {
+                openErrorMessage = "video chip not available: \(Self.describe(created))"
+                avcodec_free_context(&decoderPointer)
+                return false
+            }
+            decoderContext.pointee.hw_device_ctx = av_buffer_ref(device)
+            av_buffer_unref(&device)
+            decoderContext.pointee.thread_count = 1
+        } else {
+            decoderContext.pointee.thread_count = 2
+            decoderContext.pointee.thread_type = FF_THREAD_SLICE
+        }
+        let codecOpenResult = avcodec_open2(decoderContext, decoder, nil)
+        guard codecOpenResult >= 0 else {
+            openErrorMessage = "decoder could not be opened: \(Self.describe(codecOpenResult))"
+            avcodec_free_context(&decoderPointer)
+            return false
+        }
+        codecContext = decoderContext
+        return true
+    }
+
+    /// Fork: a CPU-memory copy of [frame] when it came from the video chip (the original is freed),
+    /// otherwise [frame] itself. Also records which decoder produced the first picture.
+    private func softwareCopy(of frame: UnsafeMutablePointer<AVFrame>) -> UnsafeMutablePointer<AVFrame>? {
+        let isHardware = frame.pointee.format == AV_PIX_FMT_VIDEOTOOLBOX.rawValue
+        if decoderKind == nil {
+            decoderKind = isHardware ? "video chip" : (hardwareDecoderTried ? "software (video chip passed it back)" : "software")
+        }
+        guard isHardware else { return frame }
+        guard let copy = av_frame_alloc() else { return nil }
+        var copyPointer: UnsafeMutablePointer<AVFrame>? = copy
+        let result = av_hwframe_transfer_data(copy, frame, 0)
+        guard result >= 0 else {
+            lastErrorMessage = "video chip copy failed: \(Self.describe(result))"
+            av_frame_free(&copyPointer)
+            return nil
+        }
+        _ = av_frame_copy_props(copy, frame)
+        var original: UnsafeMutablePointer<AVFrame>? = frame
+        av_frame_free(&original)
+        return copy
     }
 
     private func openInput(

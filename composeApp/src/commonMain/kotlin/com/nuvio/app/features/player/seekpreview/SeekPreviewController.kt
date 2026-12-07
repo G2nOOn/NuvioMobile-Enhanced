@@ -128,6 +128,15 @@ internal class SeekPreviewController(
     suspend fun savedPicture(second: Int): ImageBitmap? =
         fullSet?.takeIf { it.has(second) }?.bitmap(second)
 
+    /** Fork: the closest saved picture within [withinS] of [second] (stand-in in the filmstrip). */
+    suspend fun savedPictureNear(second: Int, withinS: Int): ImageBitmap? {
+        val set = fullSet ?: return null
+        val nearest = set.nearestSecond(second * 1000L, withinS) ?: return null
+        return set.bitmap(nearest)
+    }
+
+    private var waitingLogged = false
+
     /** Fork: how many whole-movie pictures are saved, for the debug log. */
     val savedCount: Int get() = fullSet?.count ?: 0
 
@@ -187,10 +196,14 @@ internal class SeekPreviewController(
         // the loading circle shows until a close one arrives.
         frame?.let { shown ->
             if (abs(shown.positionMs - bucket) > FarPictureMs) {
-                InAppLogger.debug(LogTag, "no picture near ${bucket / 1000}s yet (closest ${shown.positionMs / 1000}s), loading")
+                if (!waitingLogged) {
+                    waitingLogged = true
+                    InAppLogger.debug(LogTag, "no picture near ${bucket / 1000}s yet (closest ${shown.positionMs / 1000}s), loading")
+                }
                 frame = null
             }
         }
+        if (frame != null) waitingLogged = false
         requests.value = bucket
         if (worker == null) worker = scope.launch { decodeRequests() }
     }
